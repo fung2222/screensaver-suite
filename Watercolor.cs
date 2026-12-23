@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -3318,22 +3318,36 @@ namespace WatercolorSaver
 
         private void DrawAnimatedPigmentRibbons(Graphics g, float phase)
         {
-            // Translucent pigment strokes move independently of the baked composition.
-            float w = W, h = H;
-            float amp = Math.Min(w, h) * 0.075f;
-            Color[] tones = bg.Dark
-                ? new Color[] { Color.FromArgb(30, 221, 180, 126), Color.FromArgb(24, 105, 190, 166), Color.FromArgb(22, 203, 143, 170) }
-                : new Color[] { Color.FromArgb(24, 168, 116, 72), Color.FromArgb(22, 65, 139, 125), Color.FromArgb(20, 177, 112, 135) };
+            // Soft, translucent pigment strokes move independently of the
+            // baked composition.  Their changing curves create a visible
+            // evolving layer without rebuilding expensive per-pixel washes.
+            // Respects the shared controls: Strength (opacity), Flow (0 = off),
+            // Drift (motion amplitude) and the active palette / background.
+            float flowN = cfg.Flow / 100f;
+            if (flowN <= 0.001f) return;
+            float driftN = cfg.Drift / 100f;
+            float gain = alphaMul * (0.55f + 0.45f * flowN);
+            if (gain <= 0.004f) return;
+            float w = W;
+            float h = H;
+            float amp = Math.Min(w, h) * 0.075f * (0.20f + 0.80f * driftN);
+            int[] roles = new int[] { 0, 2, 4 };
+            float[] baseA = bg.Dark ? new float[] { 30f, 24f, 22f } : new float[] { 24f, 22f, 20f };
             for (int i = 0; i < 3; i++)
             {
                 float p = phase + i * 2.0943951f;
                 float y = h * (0.28f + i * 0.22f) + (float)Math.Sin(p * 0.72f) * amp;
                 float x = w * (0.12f + i * 0.31f) + (float)Math.Cos(p) * amp;
+                Color pigment = pal.Pig(roles[i], bg.Dark);
+                int aWash = (int)Math.Max(0, Math.Min(255, Math.Round(baseA[i] * gain)));
+                int aEdge = (int)Math.Max(0, Math.Min(255, Math.Round((baseA[i] + 18f) * gain)));
+                if (aWash < 2) continue;
                 using (GraphicsPath path = new GraphicsPath())
-                using (Pen wash = new Pen(tones[i], Math.Max(5f, 13f * sc)))
-                using (Pen edge = new Pen(Color.FromArgb(tones[i].A + 18, tones[i].R, tones[i].G, tones[i].B), Math.Max(1f, 1.8f * sc)))
+                using (Pen wash = new Pen(Color.FromArgb(aWash, pigment.R, pigment.G, pigment.B), Math.Max(5f, 13f * sc)))
+                using (Pen edge = new Pen(Color.FromArgb(aEdge, pigment.R, pigment.G, pigment.B), Math.Max(1f, 1.8f * sc)))
                 {
-                    path.AddBezier(new PointF(-amp + x * 0.12f, y - amp * 0.7f),
+                    path.AddBezier(
+                        new PointF(-amp + x * 0.12f, y - amp * 0.7f),
                         new PointF(w * 0.24f + (float)Math.Sin(p + 0.8f) * amp, y + amp * 1.35f),
                         new PointF(w * 0.68f + (float)Math.Cos(p + 1.6f) * amp, y - amp * 1.2f),
                         new PointF(w + amp, y + (float)Math.Sin(p + 2.1f) * amp));
@@ -3402,7 +3416,8 @@ namespace WatercolorSaver
                     }
                 }
 
-                // Independently flowing pigment ribbons add a visible motion layer.
+                // Independently flowing pigment ribbons add a second,
+                // evolving motion layer (palette-aware, gated by Flow/Strength/Drift).
                 DrawAnimatedPigmentRibbons(g, ph);
 
                 // ink overlay drifts together with the baked composition

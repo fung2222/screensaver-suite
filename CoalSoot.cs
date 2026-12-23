@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -281,7 +281,7 @@ namespace CoalSoot
             p.Count = SaverSuite.SuiteSettings.GetInt(v, "count", 26, 8, 60);
             p.Cute = SaverSuite.SuiteSettings.GetInt(v, "cute", 88, 0, 100);
             p.Fuzzy = SaverSuite.SuiteSettings.GetInt(v, "fuzzy", 80, 0, 100);
-            p.Speed = SaverSuite.SuiteSettings.GetDouble(v, "speed", 1.05, 0.4, 1.4;
+            p.Speed = SaverSuite.SuiteSettings.GetDouble(v, "speed", 1.05, 0.4, 1.4);
             p.Eat = SaverSuite.SuiteSettings.GetInt(v, "eat", 35, 0, 100);
             p.Mischief = SaverSuite.SuiteSettings.GetInt(v, "mischief", 55, 0, 100);
             p.SizeVariation = SaverSuite.SuiteSettings.GetInt(v, "sizeVariation", 80, 0, 100);

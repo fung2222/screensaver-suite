@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Windows.Media.Media3D;
 
@@ -334,7 +334,8 @@ namespace StarWars
                 if (inward.LengthSquared > 1e-6) { inward.Normalize(); desired += inward * ((e - 0.70) * 5.0); }
             }
             // Wingmen loosely escort the nearest lower-index friendly ship.
-            // They hold a staggered trail while approaching, then break formation near the target.
+            // The leader still chooses targets and flies the attack run; its
+            // wingmen keep a staggered trail until they close on an enemy.
             if (s.State == 0 && tgt != null && dist > 26.0)
             {
                 Ship leader = null;

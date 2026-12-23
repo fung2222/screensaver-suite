@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -3200,12 +3200,14 @@ namespace StickmanSaver
             }
             if (m.Act == Act.Carry) return;
             m.ActTime += dt;
-            if (m.Act == Act.Walk && !m.Running && !m.Turning)
+            if (m.Act == Act.Walk && !m.Running && !m.Turning && !m.Stopping)
             {
                 m.PrankCooldown -= dt;
                 if (m.PrankCooldown <= 0f)
                 {
-                    // A mischievous fake-out: pivot, then dash away in the opposite direction.
+                    // A little mischievous fake-out: pause, glance back, pivot,
+                    // then dash off in the opposite direction.  The turn uses
+                    // the same eased foot-planting path as ordinary reversals.
                     m.PrankCooldown = 7.0f + (float)rnd.NextDouble() * 8.0f;
                     if (rnd.NextDouble() < 0.34)
                     {

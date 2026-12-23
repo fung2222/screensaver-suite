@@ -1,4 +1,4 @@
-# 螢幕保護程式套件 — 交付報告（2026-12-23）
+﻿# 螢幕保護程式套件 — 交付報告（2026-12-23）
 
 ## 1. 審視清單（最多 12 個高影響問題）
 | # | 檔案／位置 | 嚴重度 | 問題 | 修正 |
@@ -48,16 +48,29 @@
 - 水彩 quality（慳電／平衡／高）已接線但未逐檔位量 fps。
 
 
-## 6. 2026-12-23 動畫改善（本輪源碼修改，待 Windows 驗證）
+## 6. 2026-12-23 動畫改善（已於 Windows 11 驗證＋修正）
 
-### 已修改
-- `Stickman.cs`：加入低頻率頑皮假動作，偶爾回頭轉身，再以較快步速反方向離開；沿用既有轉身緩衝及支撐腳路徑。
-- `CoalSoot.cs`、`煤炭屎鬼.saver.xml`：預設速度由 0.85x 調至 1.05x、可愛度由 75% 調至 88%、惡作劇頻率由 40% 調至 55%（保留原有參數範圍）。
-- `StarWarsSim.cs`：攻擊階段加入僚機交錯跟隊，接近敵機時解除隊形偏置；降低同隊集中攻擊同一目標嘅懲罰，增加協同集火機會。
-- `Watercolor.cs`：加入三條獨立相位嘅半透明流動顏料曲線；唔重建逐像素紋理，避免每幀進行昂貴像素運算。
-- `README.md`、`NEXT-STEPS.md` 同 manifest 同步更新。
+### 已修改（ChatGPT 交付）
+- `Stickman.cs`：低頻率頑皮假動作（`PrankCooldown`；步行時 36% 機會轉身以較快步速短衝，沿用原有轉身路徑）。
+- `CoalSoot.cs`、`煤炭屎鬼.saver.xml`：預設 cute 75→88、speed 0.85→1.05、mischief 40→55（code／manifest 一致）。
+- `StarWarsSim.cs`：攻擊階段僚機交錯跟隊（接近敵人時解除隊形）；同隊集中攻擊懲罰 44→22。
+- `Watercolor.cs`：三條流動顏料曲線（每 frame 只畫 6 條 bezier，唔重建逐像素紋理）。
+- `README.md`、`NEXT-STEPS.md`、manifest 同步。
 
-### 本輪驗證狀態
-- **源碼修改已提交；未能喺目前環境使用 Windows .NET Framework `csc.exe` 編譯。**
-- **未測**：四套 saver `/shot`、`/s`、`/p`、`/c`；四主題各 3 分鐘全螢幕及 10 分鐘穩定性；1440×860／1920×1080 FPS／frame time；125%／150% DPI；多螢幕；控制台 UI 自動化。
-- **未宣稱**本輪動畫效果已完成視覺驗收、性能合格或無回歸。請先喺 Windows 11 執行 `install.ps1` 編譯，再按 `NEXT-STEPS.md` 完成測試；有編譯錯誤或畫面問題要先修正再正式發布。
+### 本輪 Windows 11 驗證（2026-12-23 18:55）
+- 編譯：`install.ps1` 4 個 saver＋launcher 全部 exit 0（原有 unused-field 警告）。
+- /shot（直接 CreateProcess）：煤炭 1.93s、火柴人 0.59s、星戰 3.76s、水彩 1.59s，全部 exit 0；無效目標全部 exit 1。
+- 全螢幕滑鼠退出：1009 / 1050 / 1082 / 1165 ms。
+- 控制台 /p 主題切換（火柴人→水彩→星戰→煤炭）成功、關閉後零殘留。
+- 星戰 AI 模擬（180s、18 機、seed 20261222）：kills 37→40；avgAttack 7.2→6.5；avgTargets 14.7→13.6；maxOnOne 2.0→2.2；rmsSpread 48.6→49.5。ships 6：9→10 殺；ships 24：47→51 殺；4 seeds×150s：舊 33/35/36/31 → 新 34/25/27/33 殺。冇結隊或停戰；集火略升、擊殺大致相若。
+- 火柴人 headless 180s：pranks 40（seed 12345）／31（seed 777）；NaN 0；maxSpeed 221/227；取樣見到步行中 dir 反轉。
+- 煤炭新預設已重出 preview／moods；現有使用者 settings 值保留。
+- 水彩 ribbons（本輪修正）：跟 palette roles {0,2,4}；alpha × alphaMul × Flow；振幅跟 Drift；Flow=0 唔畫。strength 0 → 只有紙；18 → 同整體一齊淡；45 → 預設；100 → 較強。
+- 已重出 6 張 preview＋4 個 thumbs。
+
+### 本輪修正（測試後另改，唔係 ChatGPT 原稿）
+- `Watercolor.cs` `DrawAnimatedPigmentRibbons`：原稿固定金/青/粉、alpha 唔跟 strength、flow=0 仍畫 → 已改 palette-aware＋strength/flow/drift-aware。
+- `Stickman.cs` prank 條件加 `!m.Stopping`。
+
+### 仲未測
+fps／frame time、3 分鐘×4＋10 分鐘全螢幕穩定性、125%／150% DPI、多螢幕、`/c`、UI 逐粒自動化、水彩 quality 三檔 fps、星戰 6/18/24 機實時 fps。

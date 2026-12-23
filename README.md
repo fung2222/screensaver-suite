@@ -1,4 +1,4 @@
-# 螢幕保護程式套件（Screensaver Atelier）
+﻿# 螢幕保護程式套件（Screensaver Atelier）
 
 > GitHub repo：<https://github.com/fung2222/screensaver-suite>　｜　交畀下一位開發者／ChatGPT 嘅接手清單：NEXT-STEPS.md
 
@@ -11,9 +11,9 @@ Windows 11 螢幕保護程式套件。高貴安靜、K11 MUSEA 式墨綠黑＋�
 | `Launcher.cs` → `螢幕保護程式.exe` | 控制台：左欄主題縮圖＋簡介、中央 16:9 **/p 即時嵌入預覽**、右欄基本／進階參數（slider／下拉）、底部等候分鐘＋立即全螢幕＋套用為預設 saver＋還原本主題預設＋Windows 設定。 |
 | `SuiteSettings.cs` | 共用設定模組：`%LOCALAPPDATA%\ScreensaverSuite\settings.xml`（schemaVersion=1）、自動 clamp、壞檔自動備份為 `settings.xml.bak` 並回復預設。各 saver 共用 source。 |
 | `CoalSoot.cs` → `煤炭屎鬼.scr` | 絨毛多層、6 種可愛表情（好奇／呆滯／得意／滿足／困倦／驚）、眨眼、注視、squash/stretch、落地影、碎屑。慢行／跳行／發呆／震小塊／食桌面／帶走橢圓圖塊；有覆蓋上限；滑鼠一動驚走。 |
-| `Stickman.cs` → `火柴人.scr` | 純線條圓頭無五官；行、跑、跳、塗鴉（星／圓／zigzag／螺旋／亂線）、潑墨、粗黑亂畫；2–4 隻合作抬走畫面（有撕裂邊）；由四邊慢慢入場；骨架／骨盆／肩胯反向／支撐腳；偶發回頭假動作再反向衝刺；有破壞面積上限。 |
-| `StarWars.cs`＋`StarWars3D.cs`＋`StarWarsScene.cs`＋`StarWarsSim.cs` → `星球大戰.scr` | **真正 3D（WPF Viewport3D／MeshGeometry3D／PerspectiveCamera／Material／Light，經 ElementHost 嵌入 WinForms）**：藍白 vs 紅兩隊，輕型／中型／重型三種原創程序化 3D 機體；AI 追逐、脫離、重新接戰；僚機交錯跟隊、接近敵機時散開，並較易協同集火；護盾、爆炸、重生；深空星野、星雲、行星邊光；鏡頭慢漂移；**無畫面震動**。 |
-| `Watercolor.cs` → `幾何水彩.scr` | 幾何 × 水彩 × graffiti 生成藝術：透明疊色、顏料堆邊、顆粒、水痕、不規則邊緣；香檳金／翡翠／孔雀藍／奶油白；4 palette；原有三層動態外，加入獨立流動嘅半透明水彩顏料曲線；留白安靜；固定 seed 可重現。 |
+| `Stickman.cs` → `火柴人.scr` | 純線條圓頭無五官；行、跑、跳、塗鴉（星／圓／zigzag／螺旋／亂線）、潑墨、粗黑亂畫；2–4 隻合作抬走畫面（有撕裂邊）；由四邊慢慢入場；骨架／骨盆／肩胯反向／支撐腳；偶發回頭假動作再反向衝刺，增加頑皮節奏；有破壞面積上限。 |
+| `StarWars.cs`＋`StarWars3D.cs`＋`StarWarsScene.cs`＋`StarWarsSim.cs` → `星球大戰.scr` | **真正 3D（WPF Viewport3D／MeshGeometry3D／PerspectiveCamera／Material／Light，經 ElementHost 嵌入 WinForms）**：藍白 vs 紅兩隊，輕型／中型／重型三種原創程序化 3D 機體；AI 追逐、脫離、重新接戰；僚機以交錯隊形跟隨領隊、接近目標時散開，並更傾向協同集中火力；護盾、爆炸、重生；深空星野、星雲、行星邊光；鏡頭慢漂移；**無畫面震動**。 |
+| `Watercolor.cs` → `幾何水彩.scr` | 幾何 × 水彩 × graffiti 生成藝術：透明疊色、顏料堆邊、顆粒、水痕、不規則邊緣；香檳金／翡翠／孔雀藍／奶油白；4 palette；三層動態；留白安靜；固定 seed 可重現。2026-12-23 加入三條跟 palette／Strength／Flow／Drift 嘅流動顏料帶。 |
 | `Launcher.cs` 讀取 `*.saver.xml` | 每個 saver 嘅 manifest（id、名稱、簡介、排序、版本、縮圖、預覽、參數定義 bool/integer/double/enum）。無 manifest 嘅舊 `.scr` 一樣列出及可啟動。 |
 | `<名稱>.saver.xml` | 四個 manifest：`火柴人.saver.xml`、`煤炭屎鬼.saver.xml`、`星球大戰.saver.xml`、`幾何水彩.saver.xml`。 |
 | `*-preview.png`、`*-thumb.png`、`launcher-window.png` | `/shot` 離線預覽、控制台縮圖、控制台實際執行截圖。 |
@@ -61,6 +61,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 - **參數生效**：改 settings.xml 後 /shot：火柴人／煤炭屎鬼／水彩 default vs extreme hash 全部不同。實際試用時設定（水彩 wine／墨黑、strength 18、speed 1.6）經 settings.xml 持久化，重跑 /shot 出到酒紅夜幕圖。
 - **穩定性**：煤炭屎鬼全螢幕 181s 完成（peak RAM 77MB、平均 CPU 8.2%、滑鼠退出 1024ms）。火柴人 82s、幾何水彩 68s、星球大戰 3s 被滑鼠活動中斷（再證 >6px 即退）；後續控制台＋/p 連續 86s（launcher 峰值 69.8MB、水彩預覽峰值 149.3MB）後被關閉。3 分鐘×4 全螢幕未全部完成；10 分鐘穩定性未測（長時間佔用你部機做唔到，亦多次被滑鼠活動中斷）。
 - **/shot 失敗回傳**：四個都 exit 1 且 3.6 秒內返回（唔會 hang）。
+
+## 測試結果（2026-12-23 18:55，v2.1 動畫更新 — Windows 實測）
+ChatGPT 嘅 `screensaver-suite-source-update.zip` 已喺 Windows 11 編譯＋驗收；本輪另外修正咗水彩 ribbons 同火柴人 prank 嘅細節。
+- **編譯**：`install.ps1` 4 個 `.scr`＋控制台 exit 0（只係原有 unused field 警告）。
+- **/shot**（直接 CreateProcess，含 PowerShell 起程序 overhead）：煤炭屎鬼 1.93s、火柴人 0.59s、星球大戰 3.76s、幾何水彩 1.59s，全部 exit 0 → 1440×860；無效目標（`C:\Windows`）全部 exit 1。
+- **全螢幕滑鼠退出**：煤炭屎鬼 1009ms、火柴人 1050ms、幾何水彩 1082ms、星球大戰（3D）1165ms。
+- **控制台**：4 主題列出；Win32 切換 /p 子程序（火柴人→幾何水彩→星球大戰→煤炭屎鬼）成功；關閉後 0 殘留 `.scr`；水彩 live preview 正常。
+- **星戰 AI（Simulation 無 UI 模擬）**：180s、18 機、seed 20261222 — kills 37→40、avgAttack 7.2→6.5、avgTargets 14.7→13.6、maxOnOne 2.0→2.2、rmsSpread 48.6→49.5；ships 6：9→10 殺、ships 24：47→51 殺；4 seeds×150s：舊 33/35/36/31 → 新 34/25/27/33 殺。冇結隊擠埋或停戰；集火略升，擊殺大約 -12%～+8%。
+- **火柴人 prank（headless 180s×2 seeds）**：pranks 40 / 31 次；NaN 0；maxSpeed 221/227；取樣見到 `act=Walk` 中途 `dir` 反轉。已加 `!Stopping` 守衛避免停步 easing 期間誤觸發。
+- **煤炭新預設**：cute 88／speed 1.05／mischief 55（code＋manifest 一致）；已重出 `coal-preview.png`／`coal-moods.png`。你原有 settings 值（cute 75、speed 1.15 等）照舊保留。
+- **水彩 ribbons 修正**：原稿三條帶唔跟 palette、唔跟 strength、flow=0 仲郁 → 改為 `pal.Pig` roles {0,2,4}（香檳 金/青/粉、翡翠 綠/薄荷/玫瑰、維港 藍/金/紫、酒紅 酒紅/紫/藍）、alpha×alphaMul×Flow、振幅跟 Drift、Flow=0 唔畫。已 /shot 對比 strength 0/18/45/100、emerald、white、flow=0（0 = 只有紙）。
+- **previews**：全部用新預設重出（coal、coal-moods、stickman、starwars、watercolor×2）＋ 4 個 thumbs。
+- **仍然未測**：fps／frame time、3 分鐘×4＋10 分鐘全螢幕穩定性、125%/150% DPI、多螢幕、`/c`、UI 逐粒自動化（見下）。
 
 ## 未完成／限制（誠實）
 - 未做到 4 個主題各 3 分鐘全螢幕＋10 分鐘全螢幕穩定性（衹煤炭屎鬼完成 181s；其餘被使用者滑鼠活動中斷）。做過 86s 控制台＋/p 預覽長跑（見上）。

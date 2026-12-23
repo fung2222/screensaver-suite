@@ -1,4 +1,4 @@
-# NEXT-STEPS — 交畀下一位開發者／ChatGPT 嘅接手清單
+﻿# NEXT-STEPS — 交畀下一位開發者／ChatGPT 嘅接手清單
 
 呢個 repo 係「螢幕保護程式套件」v2（2026-12-23）。細節見 `README.md`、`handoff-report.md`。
 全部改動前請先讀 `README.md`、`install.ps1`、`SuiteSettings.cs` 同四個 `*.saver.xml`。
@@ -31,11 +31,12 @@ $p = [Diagnostics.Process]::Start($psi); $p.WaitForExit(); $p.ExitCode
 （`Launcher.cs` 內部就係咁樣開 `/p`；`install.ps1` 唔會幫你測 /shot。）
 備註：`/shot` 用目前 settings.xml 嘅設定（watercolor 亦可 `/shot out.png palette seed background time`）。想用預設請先清空 `%LOCALAPPDATA%\ScreensaverSuite\settings.xml` 或按「還原本主題預設」。
 
-## 本輪動畫修改（2026-12-23，待 Windows 編譯／驗收）
-- 火柴人：低頻率回頭假動作＋反方向短衝；檢查轉身時腳步、邊界、合作抬畫面狀態。
-- 煤炭屎鬼：預設速度 1.05x、可愛度 88%、惡作劇 55%；檢查跳躍落地、轉向、群體碰撞及覆蓋上限。
-- 星球大戰：僚機交錯跟隊＋接近敵人時解除隊形；測 6／18／24 機、兩隊對稱性、重生後隊形及目標切換。
-- 幾何水彩：新增三條流動顏料曲線；檢查不同 palette／背景、低品質及長時間循環，確認唔遮蓋主構圖，量度 CPU／FPS 成本。
+## 本輪動畫修改（2026-12-23；已於 Windows 11 驗證）
+- 火柴人：低頻率回頭假動作＋反方向短衝。已 headless 180s×2 seeds 驗證：pranks 40/31、NaN 0；另加 `!Stopping` 守衛。仍待：長時間肉眼觀感、合作抬走中狀態互動。
+- 煤炭屎鬼：預設 cute 88／speed 1.05／mischief 55；已重出 preview／moods；/shot OK。仍待：長時間節奏觀感、24 機以上流暢度。
+- 星球大戰：僚機交錯跟隊＋接近敵人時解除隊形；6/18/24 機模擬有交火、冇結隊；kills 約 -12%～+8%，maxOnOne 2.0→2.2。仍待：實時 GPU fps、長時間片段觀感。
+- 幾何水彩：三條流動顏料帶（已修正為 palette／Strength／Flow／Drift-aware）。已用 /shot 對比 strength 0/18/45/100、emerald、white、flow=0。仍待：長時間循環觀感、quality 三檔 fps。
+- 詳細數字見 `handoff-report.md` §6。
 
 ## 高優先 TODO（未完成）
 1. **長時間穩定性**：未完整做 4 主題各 ≥3 分鐘全螢幕 + 10 分鐘穩定性（只煤炭完成 181s；其餘被使用者滑鼠干擾中斷）。建議搵一部唔用嘅機／VM／第二個 Windows desktop 自動跑，記錄 peak RAM、CPU、crash、exit latency、GDI/USER handle。
