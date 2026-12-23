@@ -892,6 +892,7 @@ namespace StickmanSaver
         public float Scale;
         public Color Color;
         public float Seed;
+        public float PrankCooldown;
 
         public Act Act;
         public float ActTime;
@@ -2400,6 +2401,7 @@ namespace StickmanSaver
             m.Color = Palette.Colors[a.Color];
             m.Scale = a.Scale;
             m.Seed = a.Seed;
+            m.PrankCooldown = 4.5f + (a.Seed % 3.8f);
             m.WalkPhase = (float)(rnd.NextDouble() * 6.28);
             m.Act = Act.Enter;
             m.Climbing = (a.Edge == 2 || a.Edge == 3);
@@ -2556,6 +2558,7 @@ namespace StickmanSaver
             m.Scale = scale;
             m.Dir = dir;
             m.Seed = seed;
+            m.PrankCooldown = 4.5f + (seed % 3.8f);
             m.WalkPhase = seed;
             m.Speed = 90f * scale;
             Stickmen.Add(m);
@@ -3197,6 +3200,22 @@ namespace StickmanSaver
             }
             if (m.Act == Act.Carry) return;
             m.ActTime += dt;
+            if (m.Act == Act.Walk && !m.Running && !m.Turning)
+            {
+                m.PrankCooldown -= dt;
+                if (m.PrankCooldown <= 0f)
+                {
+                    // A mischievous fake-out: pivot, then dash away in the opposite direction.
+                    m.PrankCooldown = 7.0f + (float)rnd.NextDouble() * 8.0f;
+                    if (rnd.NextDouble() < 0.34)
+                    {
+                        StartTurn(m, -m.Dir);
+                        m.Running = true;
+                        m.Speed = Math.Max(m.Speed * 1.32f, 138f * m.Scale);
+                        m.ActDuration = m.ActTime + 0.85f + (float)rnd.NextDouble() * 0.55f;
+                    }
+                }
+            }
             if (m.Act == Act.Walk || m.Act == Act.Exit) UpdateWalk(m, dt);
             else if (m.Act == Act.Jump) UpdateJump(m, dt);
             else if (m.Act == Act.Splat) UpdateSplat(m, dt);
