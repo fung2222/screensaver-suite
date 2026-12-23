@@ -3316,6 +3316,33 @@ namespace WatercolorSaver
             g.DrawImage(bmp, new Rectangle(dx, dy, cw, ch), sx, sy, cw, ch, GraphicsUnit.Pixel);
         }
 
+        private void DrawAnimatedPigmentRibbons(Graphics g, float phase)
+        {
+            // Translucent pigment strokes move independently of the baked composition.
+            float w = W, h = H;
+            float amp = Math.Min(w, h) * 0.075f;
+            Color[] tones = bg.Dark
+                ? new Color[] { Color.FromArgb(30, 221, 180, 126), Color.FromArgb(24, 105, 190, 166), Color.FromArgb(22, 203, 143, 170) }
+                : new Color[] { Color.FromArgb(24, 168, 116, 72), Color.FromArgb(22, 65, 139, 125), Color.FromArgb(20, 177, 112, 135) };
+            for (int i = 0; i < 3; i++)
+            {
+                float p = phase + i * 2.0943951f;
+                float y = h * (0.28f + i * 0.22f) + (float)Math.Sin(p * 0.72f) * amp;
+                float x = w * (0.12f + i * 0.31f) + (float)Math.Cos(p) * amp;
+                using (GraphicsPath path = new GraphicsPath())
+                using (Pen wash = new Pen(tones[i], Math.Max(5f, 13f * sc)))
+                using (Pen edge = new Pen(Color.FromArgb(tones[i].A + 18, tones[i].R, tones[i].G, tones[i].B), Math.Max(1f, 1.8f * sc)))
+                {
+                    path.AddBezier(new PointF(-amp + x * 0.12f, y - amp * 0.7f),
+                        new PointF(w * 0.24f + (float)Math.Sin(p + 0.8f) * amp, y + amp * 1.35f),
+                        new PointF(w * 0.68f + (float)Math.Cos(p + 1.6f) * amp, y - amp * 1.2f),
+                        new PointF(w + amp, y + (float)Math.Sin(p + 2.1f) * amp));
+                    g.DrawPath(wash, path);
+                    g.DrawPath(edge, path);
+                }
+            }
+        }
+
         public void Draw(Graphics g)
         {
             g.CompositingMode = CompositingMode.SourceOver;
@@ -3374,6 +3401,9 @@ namespace WatercolorSaver
                         DrawAlpha(g, sp.Tex, sp.X + vx, sp.Y + vy, a);
                     }
                 }
+
+                // Independently flowing pigment ribbons add a visible motion layer.
+                DrawAnimatedPigmentRibbons(g, ph);
 
                 // ink overlay drifts together with the baked composition
                 if (ink != null) BlitShifted(g, ink, gdx, gdy);
