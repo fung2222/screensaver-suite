@@ -74,3 +74,74 @@
 
 ### 仲未測
 fps／frame time、3 分鐘×4＋10 分鐘全螢幕穩定性、125%／150% DPI、多螢幕、`/c`、UI 逐粒自動化、水彩 quality 三檔 fps、星戰 6/18/24 機實時 fps。
+
+## 7. 2026-12-23 晚間 — 火柴人 2.0 完整重寫（日系 2D 卡通「搗蛋火柴人」）
+
+### 要求
+用戶要求將原本「純線條、無五官」嘅火柴人整個重新設計成日系 2D 卡通角色：大頭、手繪墨線、獨立五官、≥10 表情、squash/stretch、anticipation、follow-through、overlapping action、ease in/out、secondary motion；要係有性格嘅「搗蛋火柴人」；要 state-driven 小故事（有因果，唔係隨機 clip）；行為 A–F；保留 Launcher／設定／CLI／exit & safety；效能；測試；更新 preview／thumb／README／handoff-report／NEXT-STEPS；清舊 code；推 GitHub；出 ZIP。直接改 GitHub 專案。
+
+### 改動
+- **重寫** `Stickman.cs`（CLI／Cfg／Scene 導演＆粒子墨跡／ScreensaverForm／合成桌面 backdrop 供 `/shot`、`/p` 用）。新增 `StickmanAct.cs`（Actor 狀態機、idle 腦、Pose／Fx／Mark）、`StickmanArt.cs`（角色本體、五官、墨線、FX、墨跡、`/sheet` 表情表）、`StickmanStory.cs`（beat 劇本＋導演）。
+- 舊 Stickman 約 3,500 行「純線條無五官＋塗鴉＋合作抬畫面」code 已完全移除（舊版備份只留喺 workspace `_backup`，唔入 repo）。
+- `火柴人.saver.xml`：`name` → **搗蛋火柴人**、version **3.0**、新 description／preview／thumb；9 個 parameter **id 全部保留**（count／speed／lineWidth／gait／saturation／doodle／splat／coop／damageCap）→ 舊 settings 直接沿用，只需語義更新；面板分組／slider 照舊。
+- `install.ps1`：火柴人 compile 改為 4 個 source＋`SuiteSettings.cs`；payload 加 `stickman-expressions.png`、`stickman-storyboard.png`、`uninstall.ps1`。新增 `uninstall.ps1`（可攜 `-InstallDir`、`-RemoveSettings`、`-KeepShortcut`）。
+- 新 preview：`stickman-preview.png`（/shot 預設 34.3s：偷襲→衝擊→逃走）、`stickman-thumb.png`、`stickman-expressions.png`（10 表情設定圖）、`stickman-storyboard.png`（偷看／失手／偷襲／扮無辜）。
+- 保留：Launcher 免改（讀 manifest）、`SuiteSettings.cs` schema 不變、全部 CLI（`/s /c /p /shot`）、單調時鐘、exit 安全機制（mouse >6px／click／key 0.7–1.3s）、`/p` 唔受控制台輸入影響、背景截圖先畫後角色。
+
+### 參數語義（id 保留；UI label 已更新）
+| id | 舊 | 新 |
+|---|---|---|
+| count | 數量 | 角色數量 4–24（14） |
+| speed | 速度 | 動作速度 0.4–1.6（1.0x） |
+| lineWidth | — | 線條粗幼 2–10（6） |
+| gait | 寫實步態 | **卡通彈性** 0–100（80%）：squash/stretch、bob、sway、lean、頭部擺動 |
+| saturation | 色彩飽和 | 色彩飽和（70%）：圍巾、腮紅、汗珠、金色閃光 |
+| doodle | 塗鴉強度 | **惡作劇傾向** 0–100（55%）：偷襲／無聊→鬼主意／偷看 權重 |
+| splat | 潑墨量 | **笑料意外頻率** 0–100（40%）：跣低／撞到＋旁觀反應 |
+| coop | 合作抬畫面 | **群體互動** 0–100（35%）：偷看／目擊者 |
+| damageCap | 破壞上限 | **畫面墨跡上限** 0–15%（12%，硬 cap） |
+
+### 演出／架構
+- **角色**：大頭（頭高 ≈ 身長 0.72）、米白紙感身、粗幼不一手繪墨線＋紙暈、豆豆眉、獨立左右眼／眉／嘴、紅圍巾（2 條尾）、呆毛、腮紅、圓手、布鞋、落地影。
+- **15 表情**：Relaxed／Peek／Smug／Innocent／Guilty／Surprised／Proud／Panic／Disdain／Sleepy＋Laugh／Bored／Dazed／Angry／Yawn；眼／眉／嘴分開 draw，可任意疊加（偷看＋奸笑、驚訝＋汗珠、無辜＋望天）。
+- **動畫**：gait→Bob／Sway／Squash／Lean／HeadRot；跑跳 stretch、落地 squash；Push 有 anticipation→lunge（實際向前 0.16Hc）→follow-through；圍巾延遲、呆毛、眨眼、瞳孔注視、汗珠、火花、暈眩星等 overlap／secondary motion；idle 腦有 11 種小動作＋避開人嘅漫步。
+- **導演**：beat-based（Enter／Tick／Until／MinTime／HardCap）。故事：A 偷襲（含 bored→idea 加長版）、B 偷看、C 跣低／撞到；同一 row 揀距離 1.5–4.3Hc、避開身後企位嘅 pair（scoring）；最多同時 2 套故事（預覽 1）；第一個故事強制係偷襲（或按設定）；約 60/25/15% 三段結局（踉蹌／受害人跣低／推人者自己跣低）；目擊者反應；墨跡 6 款、慢淡出、受 damageCap 硬限。
+- **排位**：兩排（0.86×／1.0×），錯位＋鬆弛 pass，預設 14 隻；4–24 隻自動縮放；預覽模式 4 隻放大。
+- **QA 工具**：`/shot <png> [秒數] [seed] [寬] [高]`、`/sheet <png>`、`/shot <png> panic`；env `STICKMAN_TRACE=1` 會寫 `stickman-trace.log`（story start/done、push hit、slip、actor layout）。headless probe（workspace scripts/S2Probe.cs，唔入 repo）跑導演統計／效能。
+
+### 測試（2026-12-23 晚間實測）
+- **編譯**：`install.ps1` csc.exe 4 個 saver＋launcher exit 0；火柴人 4 個 source **0 warning 0 error**（C# 5）。
+- **/shot**（最終 installed `火柴人.scr`，UseShellExecute=false）：**448ms**、exit 0、1440×860、同 `stickman-preview.png` byte-identical；同 seed 連跑兩次 hash 相同；無效路徑 `C:\Windows` → **exit 1**（303ms，寫 error log）；`/sheet` exit 0（1440×900，235KB）。
+- **/shot 尺寸**：1800×1075、2160×1290、3840×1080 全部 exit 0、正常 render（等比例 125%／150%／超闊**模擬**；唔係實機 DPI 測試）。
+- **/c**：`test-c.ps1` → 開 `/c` → 窗口「搗蛋火柴人 · 火柴人 2.0」→ WM_CLOSE → exit 0。
+- **/s 退出**：滑鼠 >6px → **1007ms**（另 1014、1048、1057、1059ms），exit 0。
+- **/p（Launcher）**：`test-launcher5.ps1`：預設選中「搗蛋火柴人」、preview 子程序 title「搗蛋火柴人」；切換 水彩→星戰→煤炭 子程序有換；關 launcher 後 leftover=[]；`launcher-window.png` 已換成 Stickman 2.0 live 截圖（1196×799 PrintWindow）。
+- **參數**：count=4／24、speed=1.5+saturation=20、doodle=coop=splat=0 嘅 `/shot` 全部 exit 0、hash 各不同；count=4（4 隻大頭）／24（24 隻細）有圖檢視；三個傾向 0 只 idle、唔 crash；測完 settings 還原（hash 相同）。
+- **導演 headless**（S2Probe，`Scene.Update` 1/30s，無 UI）：
+  - seed 4242 300s：kind0 14／kind1 7／kind2 7／kind3 4；max story 33.9s；maxBusy 6；maxMarks 3；maxParticles 11；NaN 0、OOB 0；maxZeroStoryGap 0.9s。
+  - seed 777 300s：kind0 12／kind1 7／kind2 6／kind3 6；max story 32.5s；maxMarks 2；NaN 0、OOB 0。
+  - seed 20261223 **600s／10 分鐘邏輯 soak**：kind0 22／kind1 13／kind2 15／kind3 11；max story 32.5s；maxBusy 6；maxMarks 4；maxParticles 14；NaN 0、OOB 0；maxZeroStoryGap 0.4s；最後 0.5s 仍有故事運行。
+- **效能 benchmark**（offscreen GDI+，Update+Draw，300 frames，含背景；**唔係**上屏 composited fps）：
+  - 14 隻：1440×860 **11.4ms（88.0fps）**；1920×1080 **13.2ms（75.5fps）**；1280×720 10.5ms（95.3fps）。
+  - 24 隻：1440×860 17.5ms（57.1fps）；1920×1080 19.8ms（50.6fps）；1280×720 16.4ms（60.9fps）。
+  - 動畫 timer interval 30ms（≈33fps）；繪圖成本低過 frame budget。
+- **穩定性（全螢幕 /s，1920×1080）**：- **穩定性（全螢幕 /s，1920×1080）**：
+  - 方法：真實 1920×1080 全螢幕 `/s` 放喺獨立 Win32 desktop（`HiddenDesk.cs` QA 工具，唔入 repo）跑，用 `PrintWindow` 影 1920×1080 畫面確認真係畫緊，避開真實桌面嘅滑鼠干擾。
+  - **3 分鐘**：180s 完成（181.0s）、alive、samples 90、平均 **0.415 核 CPU**、WS 63.3→63.1MB（peak 71.9MB）、handles ≤503、WM_CLOSE → **exit 0**（27ms）。
+  - **10 分鐘**：600s 完成（601.3s）、alive、samples 299、平均 **0.394 核 CPU**、WS 71.0→63.5MB（peak 71.9MB）、handles ≤505、WM_CLOSE → **exit 0**（23ms）；冇 crash／hang、memory 冇升勢。
+  - 真實桌面 `/s` 長測：兩次 3 分鐘嘗試分別 173s、44s 後被使用者滑鼠移動中止（trace：`panic: mousemove` → exit 0，約 1.0s）；兩次 10 分鐘嘗試 2s 內被滑鼠中止。全部係安全退出（唔係 crash）。受控 24s 監察 `TopMost` 一直保持（ex-style 0x10008）；亦見過一次長測期間被 Explorer 蓋過（當時有人操作），原因未 100% 確定。
+- **安裝／解除安裝**：temp install 24 檔 → `uninstall.ps1 -InstallDir … -KeepShortcut` 清空 temp、shortcut 保留；真 uninstall → 移除 24 檔＋資料夾＋桌面捷徑（settings hash 不變）；再 install → 24 檔＋捷徑＋registry `SCRNSAVE.EXE …\火柴人.scr`／timeout 300／Active 1；settings 前後 hash 相同（`681E9EC487C4…`）。
+- **`STICKMAN_TRACE`**（env）開發 trace：story start/done、push hit、slip、actor layout、panic 原因（例如 `panic: mousemove`）→ 寫 `stickman-trace.log`（已 gitignore）。
+
+### 今輪搵到／修好嘅問題
+- 排版：初版 14 隻 3 排會前後疊柱 → 改兩排錯位＋鬆弛 pass；pair 揀位加入「身後／staging 有冇人」scoring；加 idle 漫步避人；適合截圖位置。`Push` 改為真向前衝；`approach` 0.93→0.90Hc；impact 移低＋縮細（唔遮受害人塊面）。
+- 遮擋：`/s` 原本用 CreateProcess 起嘅情況下未必上到最頂（實際雙擊/Start-Process 就 OK）；已加 `TopMost=true`＋`SetWindowPos(HWND_TOPMOST)` 保險。
+- 故事太長（20–35s → 收短結尾 walk 距離、限制 bump 只喺近邊緣、staging 提早）；開場第一個 story 強制；`innocent ending` 由「行返去 B 隔籬」改為「由邊緣行入少少」。
+- 墨跡太少（240s 只有 3–4 個）→ 保持少量（唔遮桌面），文件講清楚 damageCap 係硬上限。
+- 效能：見上面 benchmark（14 隻 11.4／13.2ms；24 隻 17.5／19.8ms）。
+
+### 未測／限制（見 README「未完成／限制」）
+- 125%／150% DPI、多螢幕實機未測（只做 1800×1075、2160×1290、3840×1080 等比例 /shot 模擬）。
+- 其他三個主題（煤炭／水彩／星戰）今輪冇重跑 3 分鐘／10 分鐘（只重編譯＋launcher 主題切換／/p 預覽）。
+- UI 逐粒自動化未做；`/c` 只做咗實際開啟→標題檢查→WM_CLOSE→exit 0（冇截圖）。
+- `stick2-test.exe`、trace log 唔入 repo。

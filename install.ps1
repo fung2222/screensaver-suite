@@ -37,14 +37,14 @@ $wpfRefs = @(
 )
 
 Invoke-Csc @("CoalSoot.cs", "SuiteSettings.cs") "煤炭屎鬼.scr" $basic
-Invoke-Csc @("Stickman.cs", "SuiteSettings.cs") "火柴人.scr" $basic
+Invoke-Csc @("Stickman.cs", "StickmanAct.cs", "StickmanArt.cs", "StickmanStory.cs", "SuiteSettings.cs") "火柴人.scr" $basic
 Invoke-Csc @("StarWars.cs", "StarWars3D.cs", "StarWarsScene.cs", "StarWarsSim.cs", "SuiteSettings.cs") "星球大戰.scr" $wpfRefs
 Invoke-Csc @("Watercolor.cs", "SuiteSettings.cs") "幾何水彩.scr" $basic
 Invoke-Csc @("Launcher.cs", "SuiteSettings.cs") "螢幕保護程式.exe" $launcherRefs
 
 # ---------- refuse to half-update: check every destination is writable first ----------
 $payload = @()
-foreach ($pattern in @("*.scr", "*.saver.xml", "*preview*.png", "*thumb.png", "螢幕保護程式.exe", "README.md", "NEXT-STEPS.md", "handoff-report.md")) {
+foreach ($pattern in @("*.scr", "*.saver.xml", "*preview*.png", "*thumb.png", "stickman-expressions.png", "stickman-storyboard.png", "螢幕保護程式.exe", "README.md", "NEXT-STEPS.md", "handoff-report.md", "uninstall.ps1")) {
     foreach ($f in (Get-ChildItem -Path $suite -Filter $pattern -File -ErrorAction SilentlyContinue)) {
         if ($payload -notcontains $f.Name) { $payload += $f.Name }
     }

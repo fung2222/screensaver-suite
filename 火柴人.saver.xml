@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <SaverManifest>
   <id>stickman</id>
-  <name>火柴人</name>
+  <name>搗蛋火柴人</name>
   <file>火柴人.scr</file>
   <order>1</order>
-  <version>2.0</version>
-  <description>純線條火柴人由四邊慢慢走入，行、跑、跳、塗鴉、潑墨，仲會合作抬走畫面。</description>
+  <version>3.0</version>
+  <description>日系 2D 卡通墨水火柴人：表情豐富、鬼鬼祟祟，會偷襲、偷看、跣低、扮無辜，一套套有因果嘅小故事。</description>
   <thumbnail>stickman-thumb.png</thumbnail>
   <preview>stickman-preview.png</preview>
   <parameters>
-    <parameter id="count" type="integer" label="數量" group="基本" min="4" max="24" step="1" default="14"/>
+    <parameter id="count" type="integer" label="角色數量" group="基本" min="4" max="24" step="1" default="14"/>
     <parameter id="speed" type="double" label="動作速度" group="基本" min="0.4" max="1.6" step="0.05" default="1" unit="x"/>
-    <parameter id="saturation" type="integer" label="色彩飽和" group="基本" min="0" max="100" step="1" default="70" unit="%"/>
     <parameter id="lineWidth" type="double" label="線條粗幼" group="基本" min="2" max="10" step="0.5" default="6"/>
-    <parameter id="gait" type="integer" label="寫實步態" group="進階" min="0" max="100" step="1" default="80" unit="%"/>
-    <parameter id="doodle" type="integer" label="塗鴉強度" group="進階" min="0" max="100" step="1" default="55" unit="%"/>
-    <parameter id="splat" type="integer" label="潑墨量" group="進階" min="0" max="100" step="1" default="40" unit="%"/>
-    <parameter id="coop" type="integer" label="合作搬畫面頻率" group="進階" min="0" max="100" step="1" default="35" unit="%"/>
-    <parameter id="damageCap" type="integer" label="畫面破壞上限" group="進階" min="0" max="15" step="1" default="12" unit="%"/>
+    <parameter id="gait" type="integer" label="卡通彈性" group="基本" min="0" max="100" step="1" default="80" unit="%"/>
+    <parameter id="saturation" type="integer" label="色彩飽和" group="基本" min="0" max="100" step="1" default="70" unit="%"/>
+    <parameter id="doodle" type="integer" label="惡作劇傾向" group="進階" min="0" max="100" step="1" default="55" unit="%"/>
+    <parameter id="splat" type="integer" label="笑料意外頻率" group="進階" min="0" max="100" step="1" default="40" unit="%"/>
+    <parameter id="coop" type="integer" label="群體互動" group="進階" min="0" max="100" step="1" default="35" unit="%"/>
+    <parameter id="damageCap" type="integer" label="畫面墨跡上限" group="進階" min="0" max="15" step="1" default="12" unit="%"/>
   </parameters>
 </SaverManifest>

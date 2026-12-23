@@ -1,13 +1,13 @@
 ﻿# NEXT-STEPS — 交畀下一位開發者／ChatGPT 嘅接手清單
 
-呢個 repo 係「螢幕保護程式套件」v2（2026-12-23）。細節見 `README.md`、`handoff-report.md`。
-全部改動前請先讀 `README.md`、`install.ps1`、`SuiteSettings.cs` 同四個 `*.saver.xml`。
+呢個 repo 係「螢幕保護程式套件」v2（2026-12-23）；火柴人已喺當晚升級為 **2.0「搗蛋火柴人」**（日系 2D 卡通）。細節見 `README.md`、`handoff-report.md` §7。
+全部改動前請先讀 `README.md`、`install.ps1`、`SuiteSettings.cs` 同四個 `*.saver.xml`；火柴人另有 `StickmanAct.cs`／`StickmanArt.cs`／`StickmanStory.cs`。
 
 ## 現況（已做）
 - K11 MUSEA 風格控制台（`Launcher.cs`）：manifest 驅動主題列表（縮圖＋簡介）、16:9 `/p` **真正嵌入**即時預覽、基本／進階 slider、下拉、seed「換一個構圖」、等候分鐘、立即全螢幕、套用為預設 saver、還原本主題預設、Windows 設定入口。
 - 共用設定 `SuiteSettings.cs` → `%LOCALAPPDATA%\ScreensaverSuite\settings.xml`（schemaVersion=1、clamp、missing=default、壞檔→`.bak` 回預設、per-theme 獨立）。
-- 四主題：`火柴人`、`煤炭屎鬼`、`星球大戰`（WPF Viewport3D 真 3D）、`幾何水彩`（新）。各有 manifest + `/s /c /p /shot`。
-- 已測：編譯 0 error、/shot（1440×860）、/shot 失敗 exit 1、滑鼠／鍵盤退出 1.0–1.2s、主題切換 /p、關閉控制台無殘留、SettingsCheck（save/load/clamp/corrupt/reset/independent）、參數改動 → /shot 圖像有變、煤炭全螢幕 181s（CPU 8.2%、RAM 77MB）。
+- 四主題：`搗蛋火柴人`（2.0，`Stickman*.cs`）、`煤炭屎鬼`、`星球大戰`（WPF Viewport3D 真 3D）、`幾何水彩`。各有 manifest + `/s /c /p /shot`。
+- 已測：編譯 0 error、/shot（1440×860）、/shot 失敗 exit 1、滑鼠退出 ~1.0s、主題切換 /p、關閉控制台無殘留、SettingsCheck（save/load/clamp/corrupt/reset/independent）、參數改動 → /shot 圖像有變、煤炭全螢幕 181s（舊）。**火柴人 2.0** 今輪：/sheet、/shot 尺寸參數、/c 開窗→關窗 exit 0、3 分鐘＋10 分鐘全螢幕、headless 導演統計、offline GDI+ frame benchmark（見 README／handoff §7）。
 - 限制／未測：見下面 TODO。
 
 ## 建置（Windows 11，唔使管理員、無 NuGet）
@@ -69,3 +69,22 @@ $p = [Diagnostics.Process]::Start($psi); $p.WaitForExit(); $p.ExitCode
 - `launcher-window.png`、`*-preview*.png`、`*-thumb.png`、`coal-moods.png`。
 - `install.ps1`（可攜）、`SuiteSettings.cs`、4 個 `*.saver.xml`。
 - 原始開發機路徑：`C:\Users\fung2\Documents\deepseek-harness\default-workspace\screensaver-suite` → 已改為 repo root；zip 備份曾於桌面。
+
+
+## 火柴人 2.0（2026-12-23 晚間完成）
+- 新角色：日系 2D 墨水大頭火柴人，15 表情（10 主＋5 額外），眼／眉／嘴獨立，紅圍巾／呆毛／腮紅／圓手。
+- 新 code：`StickmanAct.cs`（Actor 狀態機＋idle 腦＋Pose/Fx/Mark）、`StickmanArt.cs`（角色、表情、墨線、FX、墨跡、`/sheet`）、`StickmanStory.cs`（beat 劇本導演：偷襲／偷看／跣低／無聊→鬼主意；目擊者；墨跡）。
+- 設定 id 全部保留，語義：`gait`→卡通彈性、`doodle`→惡作劇傾向、`splat`→笑料意外頻率、`coop`→群體互動、`damageCap`→墨跡面積上限。
+- 新 CLI：`/sheet <png>`、`/shot <png> [秒數] [seed] [寬] [高]`（預設 34.3s／seed 20261223）、`/shot <png> panic`；`STICKMAN_TRACE=1` 開發 trace。
+- 新資產：`stickman-preview.png`／`stickman-thumb.png`／`stickman-expressions.png`／`stickman-storyboard.png`；manifest 3.0；`uninstall.ps1`。
+- 測試／數字見 README「火柴人 2.0」一節與 `handoff-report.md` §7。
+
+### 火柴人 2.0 仍可打磨（非阻塞）
+1. 125%／150% DPI、多螢幕實機（今輪只做等比例 /shot 模擬）。
+2. 預覽 `/p`（4 隻）長時間觀感、縮放後表情可讀性（現有 464×261 截圖 OK）。
+3. 24 隻密度：可考慮自動 3 排或再縮細；現時 24 隻兩排 12 會偏擠。
+4. 更多故事變體（例如拍肩、遞香蕉皮、多人圍觀竊笑、偷看被反嚇）；目前 4 種劇本＋3 段結局＋目擊者已夠日常。
+5. damageCap 想更易見效：可於低值（1–2%）示範，或加「墨跡密度」選項；預設保持克制。
+6. 多螢幕下 `/s` 用 VirtualScreen 一張大 bitmap（1920×1080 實測 ~13ms/frame；4K 可能 40–60ms → 可考慮只畫主屏或減 count）。
+7. idle 腦可再加配音效感（而家只有 ♪ 視覺 note）；唇形（Whistle）可再明顯啲。
+8. `Cfg` 既有 user settings：id 相同所以照用；`lineWidth` 舊版可能未用過，現在有效。
