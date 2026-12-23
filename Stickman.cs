@@ -59,7 +59,7 @@ namespace StickmanSaver
             {
                 string path = args.Length > 1 ? args[1] : "stickman-preview.png";
                 bool panic = args.Length > 2 && string.Equals(args[2], "panic", StringComparison.OrdinalIgnoreCase);
-                float seconds = 34.3f;
+                float seconds = 15.2f;
                 int seed = 20261223;
                 int shotW = 1440, shotH = 860;
                 if (!panic)
@@ -332,6 +332,8 @@ namespace StickmanSaver
         public readonly List<Story> Stories = new List<Story>();
         public readonly List<FxParticle> Particles = new List<FxParticle>();
         public readonly List<InkMark> Marks = new List<InkMark>();
+        public readonly List<Tear> Tears = new List<Tear>();
+        public int BandCount = 2;
 
         public float Time;
         public bool Panicking;
@@ -368,43 +370,72 @@ namespace StickmanSaver
             float countScale = (float)Math.Pow(8.0 / Math.Max(1, n), 0.32);
             if (preview) countScale *= 1.36f;
             float baseH = Math.Min(W, H) * 0.235f * countScale;
+            if (n <= 5 && !preview) baseH *= 0.86f;
             if (baseH < 70f) baseH = 70f;
-
             float margin = W * 0.08f;
-            int[] rowCount = new int[3];
-            for (int i = 0; i < n; i++) rowCount[i % 2]++;
-            int[] rowSlot = new int[3];
+
+            // ---------------------------------------------------------------
+            //  Free-form homes on 2–4 depth bands across the WHOLE desktop
+            //  (not two neat rows): the cast crawls out of torn wallpaper,
+            //  strolls in from side edges, drops in from the top and sneaks
+            //  in; afterwards they stay scattered top/middle/sides/corners.
+            // ---------------------------------------------------------------
+            int bands = n <= 5 ? 2 : (n <= 9 ? 3 : 4);
+            BandCount = bands;
+            float[] bandYs = new float[4];
+            float[] bandScales = new float[4];
+            for (int b = 0; b < bands; b++)
+            {
+                float f = bands <= 1 ? 0f : (float)b / (bands - 1);
+                if (bands == 4) bandYs[b] = H * (0.455f + 0.415f * f);
+                else if (bands == 3) bandYs[b] = H * (0.56f + 0.31f * f);
+                else bandYs[b] = H * (0.675f + 0.19f * f);
+                bandScales[b] = 0.86f + 0.14f * f;
+            }
+            int[] bandCount = new int[4];
+            int baseCnt = n / bands, extraCnt = n % bands;
+            for (int b = 0; b < bands; b++) bandCount[b] = baseCnt + (b >= bands - extraCnt ? 1 : 0);
+            int[] bandSlot = new int[4];
 
             for (int i = 0; i < n; i++)
             {
-                int row = i % 2;
-                int slot = rowSlot[row]++;
-                float rowN = Math.Max(1, rowCount[row]);
+                int band = 0;
+                for (int k = 0; k < bands; k++)
+                {
+                    int cand = (i + k) % bands;
+                    if (bandSlot[cand] < bandCount[cand]) { band = cand; break; }
+                }
+                int slot = bandSlot[band]++;
+                float rowN = Math.Max(1, bandCount[band]);
                 float spacing = (W - 2f * margin) / rowN;
-                // near row is shifted half a slot → staggered depth, no stacked columns
-                float shift = (row == 1) ? 0.5f : 0f;
+                float shift = Rand(0f, 1f);
                 float pos = (slot + 0.5f + shift) % rowN;
-                float x = margin + pos * spacing + Rand(-0.10f, 0.10f) * spacing;
+                float x = margin + pos * spacing + Rand(-0.14f, 0.14f) * spacing;
                 x = Math.Max(margin * 0.85f, Math.Min(W - margin * 0.85f, x));
-                float groundY = H * ((row == 0) ? 0.700f : 0.865f) + Rand(-0.008f, 0.008f) * H;
+                float groundY = bandYs[band] + Rand(-0.006f, 0.006f) * H;
 
                 Actor a = new Actor();
                 a.Id = i;
-                a.Row = row;
-                a.Hc = baseH * ((row == 0) ? 0.86f : 1.0f) * Rand(0.94f, 1.055f);
+                a.Row = band;
+                a.Hc = baseH * bandScales[band] * Rand(0.94f, 1.055f);
                 a.X = x;
                 a.Y = groundY;
+                a.EnterHomeX = x; a.EnterHomeY = groundY;
                 a.Facing = Rand(0f, 1f) < 0.5f ? 1f : -1f;
                 a.Seed = Rand(0f, 100f);
                 a.Seed2 = Rand(0f, 100f);
-                a.IdleTimer = Rand(0.25f, 3.0f);
+                a.IdleTimer = Rand(0.3f, 3.2f);
                 a.GazeCX = 0f; a.GazeCY = 0f;
                 a.Expr = Expr.Relaxed;
+                a.Gone = true;
+                a.Busy = true;
+                a.EnterState = 0;
                 Actors.Add(a);
             }
 
-            // relax positions so the near/far rows never stack into columns
-            for (int pass = 0; pass < 60; pass++)
+            // relax homes: same-band neighbours need a wide gap; neighbours on
+            // adjacent depth bands (whose bodies would overlap vertically) a bit less
+            for (int pass = 0; pass < 140; pass++)
             {
                 bool moved = false;
                 for (int i = 0; i < Actors.Count; i++)
@@ -412,7 +443,11 @@ namespace StickmanSaver
                     for (int j = i + 1; j < Actors.Count; j++)
                     {
                         Actor aa = Actors[i], bb = Actors[j];
-                        float minD = (aa.Row == bb.Row) ? 0.66f * Math.Min(aa.Hc, bb.Hc) : 0.58f * Math.Min(aa.Hc, bb.Hc);
+                        float minHc = Math.Min(aa.Hc, bb.Hc);
+                        float minD = 0f;
+                        if (aa.Row == bb.Row) minD = 0.78f * minHc;
+                        else if (Math.Abs(aa.Y - bb.Y) < 0.95f * minHc) minD = 0.70f * minHc;
+                        if (minD <= 0f) continue;
                         float dx = bb.X - aa.X;
                         if (Math.Abs(dx) < minD)
                         {
@@ -431,15 +466,52 @@ namespace StickmanSaver
                 }
                 if (!moved) break;
             }
+            for (int i = 0; i < Actors.Count; i++) { Actors[i].EnterHomeX = Actors[i].X; }
+
+            // ---- entrance choreography ----
+            // 0 = tear wallpaper open & crawl out, 1 = stroll in from an edge,
+            // 2 = drop in from the top, 3 = sneak/crawl in from an edge.
+            int[] stylePat = new int[] { 0, 1, 0, 1, 2, 1, 3, 1, 0, 2, 1, 3, 0, 1, 2, 1, 3, 0, 1, 2, 1, 3, 0, 1 };
+            List<Actor> order = new List<Actor>();
+            int openBand = bands >= 2 ? bands - 2 : 0;
+            List<Actor> openList = new List<Actor>();
+            foreach (Actor a in Actors) if (a.Row == openBand) openList.Add(a);
+            openList.Sort(delegate(Actor p, Actor q) { return q.X.CompareTo(p.X); });
+            Actor firstA = openList[0];
+            Actor firstB = openList.Count > 1 ? openList[1] : null;
+            order.Add(firstA);
+            if (firstB != null) order.Add(firstB);
+            foreach (Actor a in Actors) if (a != firstA && a != firstB) order.Add(a);
+
+            float at = 0.25f;
+            for (int k = 0; k < order.Count; k++)
+            {
+                Actor a = order[k];
+                int style = k == 0 ? 0 : (k == 1 ? 1 : stylePat[Math.Min(k, stylePat.Length - 1)]);
+                if (preview && k == 2) style = 2;
+                if (preview && k == 3) style = 0;
+                a.EnterKind = style;
+                if (k == 0) { a.EnterAt = 0.25f; at = 0.95f; }
+                else if (k == 1) { a.EnterAt = 0.95f; }
+                else { at += Rand(0.62f, 1.18f); a.EnterAt = at; }
+                if (style == 1 || style == 3)
+                {
+                    bool left = a.X < W * 0.5f;
+                    // sometimes stroll across from the other side, but only for
+                    // actors already near the middle (never a 20-second marathon)
+                    if (k >= 2 && Math.Abs(a.X - W * 0.5f) < 0.14f * W && Rand(0f, 1f) < 0.55f) left = !left;
+                    a.EnterSide = left ? -1f : 1f;
+                }
+            }
 
             if (traceOn)
             {
-                foreach (Actor ta in Actors) Program.Trace("actor id=" + ta.Id + " row=" + ta.Row + " x=" + ta.X.ToString("0") + " y=" + ta.Y.ToString("0") + " hc=" + ta.Hc.ToString("0"));
+                foreach (Actor ta in Actors) Program.Trace("actor id=" + ta.Id + " band=" + ta.Row + " x=" + ta.X.ToString("0") + " y=" + ta.Y.ToString("0") + " hc=" + ta.Hc.ToString("0") + " enter=" + ta.EnterKind + "@" + ta.EnterAt.ToString("0.0"));
             }
             maxStories = preview ? 1 : (n >= 9 ? 2 : 1);
             nextStoryAt = Rand(0.35f, 1.05f);
             // Open with a prank (or peek / slip if pranks are disabled) so the
-            // first impression is a real little story, not idle standing.
+            // first real scene is a little story once a couple of actors are in.
             if (Cfg.Doodle > 0) ForceNextKind = 0;
             else if (Cfg.Coop > 0) ForceNextKind = 1;
             else if (Cfg.Splat > 0) ForceNextKind = 2;
@@ -496,6 +568,96 @@ namespace StickmanSaver
             }
         }
 
+        private void UpdateEntrances(float sdt)
+        {
+            for (int i = 0; i < Actors.Count; i++)
+            {
+                Actor a = Actors[i];
+                if (a.EnterState == 2) continue;
+                if (a.EnterState == 0)
+                {
+                    if (!a.Gone) { a.EnterState = 2; a.Busy = false; continue; }
+                    if (Time < a.EnterAt) continue;
+                    StartEntrance(a);
+                    a.EnterState = 1;
+                }
+                else if (a.EnterState == 1)
+                {
+                    if (a.Mode == Mode.Stand)
+                    {
+                        a.EnterState = 2;
+                        a.Busy = false;
+                        a.IdleTimer = Rand(1.2f, 3.2f);
+                        a.Expr = Expr.Relaxed;
+                        a.GazeX = 0f; a.GazeY = 0f; a.GazeCX = 0f; a.GazeCY = 0f;
+                        if (traceOn) Program.Trace("entrance done id=" + a.Id + " kind=" + a.EnterKind + " t=" + Time.ToString("0.0"));
+                    }
+                }
+            }
+        }
+
+        private void StartEntrance(Actor a)
+        {
+            a.Gone = false;
+            a.Busy = true;
+            a.ModeT = 0f;
+            a.Idle = IdleKind.None;
+            a.IdleT = 0f;
+            a.Innocent = false;
+            a.DizzyT = 0f; a.SparkleT = 0f; a.SweatT = 0f;
+            a.PeekAmt = 0f; a.PeekTarget = 0f;
+            a.EnterT = 0f;
+            a.Completed++;
+            if (a.EnterKind == 0)
+            {
+                a.X = a.EnterHomeX; a.Y = a.EnterHomeY;
+                a.Facing = Rand(0f, 1f) < 0.5f ? -1f : 1f;
+                a.Mode = Mode.Emerge;
+                a.EnterDur = 2.55f;
+                a.Expr = Expr.Peek;
+                a.WalkPhase = 0f;
+                Tear tr = new Tear();
+                tr.X = a.X; tr.Y = a.Y - 0.60f * a.Hc;
+                float tscale = Actors.Count <= 5 ? 0.82f : 1f;
+                tr.W = 1.06f * a.Hc * tscale; tr.H = 0.92f * a.Hc * tscale;
+                tr.Seed = a.Seed; tr.Age = 0f;
+                Tears.Add(tr);
+                if (Tears.Count > 12) Tears.RemoveAt(0);
+                Fx(FxKind.Dust, tr.X - 0.34f * a.Hc, tr.Y - 0.02f * a.Hc, -24f, -34f, 0.42f, 0.09f * a.Hc, a.Seed);
+                Fx(FxKind.Dust, tr.X + 0.34f * a.Hc, tr.Y + 0.08f * a.Hc, 24f, -30f, 0.42f, 0.09f * a.Hc, a.Seed + 2f);
+                Fx(FxKind.Spark, tr.X + 0.24f * a.Hc, tr.Y - 0.24f * a.Hc, 24f, -54f, 0.55f, 0.085f * a.Hc, a.Seed + 4f);
+                if (traceOn) Program.Trace("entrance start id=" + a.Id + " kind=tear t=" + Time.ToString("0.0"));
+            }
+            else if (a.EnterKind == 1 || a.EnterKind == 3)
+            {
+                float h = a.Hc;
+                bool left = a.EnterSide < 0f;
+                a.X = left ? -0.62f * h : W + 0.62f * h;
+                a.Y = a.EnterHomeY;
+                a.Facing = left ? 1f : -1f;
+                a.TargetX = a.EnterHomeX;
+                a.Mode = (a.EnterKind == 1) ? Mode.WalkTo : Mode.SneakTo;
+                a.MoveSpeed = (a.EnterKind == 1 ? 0.88f : 0.72f) * 94f * (h / 190f) * WalkSpeedMul;
+                a.Expr = a.EnterKind == 1 ? Expr.Relaxed : Expr.Peek;
+                a.WalkPhase = Rand(0f, 6.283f);
+                a.Arrived = false;
+                if (traceOn) Program.Trace("entrance start id=" + a.Id + " kind=" + (a.EnterKind == 1 ? "walk" : "crawl") + " t=" + Time.ToString("0.0") + " side=" + (left ? "L" : "R"));
+            }
+            else
+            {
+                float h = a.Hc;
+                a.X = a.EnterHomeX;
+                a.Y = -0.90f * h;
+                a.Facing = Rand(0f, 1f) < 0.5f ? 1f : -1f;
+                a.Mode = Mode.DropIn;
+                a.EnterDur = 0.88f + 0.34f * (a.EnterHomeY / H);
+                a.Expr = Expr.Surprised;
+                a.EnterLanded = false;
+                a.WalkPhase = 0f;
+                if (traceOn) Program.Trace("entrance start id=" + a.Id + " kind=drop t=" + Time.ToString("0.0"));
+            }
+        }
+
         private void UpdateDirector(float sdt)
         {
             for (int i = Stories.Count - 1; i >= 0; i--)
@@ -543,14 +705,17 @@ namespace StickmanSaver
                 Time += dt;
                 for (int i = 0; i < Actors.Count; i++) Actors[i].Update(this, dt);
                 UpdateParticles(dt);
+                for (int i = 0; i < Tears.Count; i++) Tears[i].Age += dt;
                 return;
             }
 
             float sdt = dt * Cfg.Speed;
             Time += sdt;
+            UpdateEntrances(sdt);
             UpdateDirector(sdt);
             for (int i = 0; i < Actors.Count; i++) Actors[i].Update(this, sdt);
             UpdateParticles(sdt);
+            for (int i = 0; i < Tears.Count; i++) Tears[i].Age += sdt;
 
             for (int i = Marks.Count - 1; i >= 0; i--)
             {
@@ -662,6 +827,8 @@ namespace StickmanSaver
         {
             if (backdrop != null) g.DrawImageUnscaled(backdrop, 0, 0);
 
+            for (int i = 0; i < Tears.Count; i++) TearArt.Draw(g, Tears[i], Time);
+
             for (int i = 0; i < Marks.Count; i++) MarkArt.Draw(g, Marks[i]);
 
             List<Actor> order = new List<Actor>();
@@ -678,7 +845,34 @@ namespace StickmanSaver
                 if (c != 0) return c;
                 return x.X.CompareTo(y.X);
             });
-            for (int i = 0; i < order.Count; i++) CharacterArt.Draw(g, order[i], Time);
+            for (int i = 0; i < order.Count; i++)
+            {
+                Actor a = order[i];
+                if (a.Mode == Mode.Emerge && a.EnterT < a.EnterDur * 0.62f)
+                {
+                    // while crawling out, the body is revealed through the torn hole
+                    float uu = a.EnterT / Math.Max(0.01f, a.EnterDur);
+                    float gr = uu / 0.52f;
+                    if (gr > 1f) gr = 1f; if (gr < 0f) gr = 0f;
+                    gr = gr * gr * (3f - 2f * gr);
+                    float tscale = Actors.Count <= 5 ? 0.82f : 1f;
+                    float rx = Math.Max(1f, 0.50f * a.Hc * tscale * gr);
+                    float ry = Math.Max(1f, 0.42f * a.Hc * tscale * gr);
+                    float cy = a.Y - 0.60f * a.Hc;
+                    GraphicsState gsE = g.Save();
+                    using (GraphicsPath gpE = new GraphicsPath())
+                    {
+                        gpE.AddEllipse(a.X - rx, cy - ry, rx * 2f, ry * 2f);
+                        g.SetClip(gpE, CombineMode.Intersect);
+                    }
+                    CharacterArt.Draw(g, a, Time);
+                    g.Restore(gsE);
+                }
+                else
+                {
+                    CharacterArt.Draw(g, a, Time);
+                }
+            }
 
             for (int i = 0; i < Particles.Count; i++) FxArt.Draw(g, Particles[i]);
         }
@@ -690,6 +884,7 @@ namespace StickmanSaver
             Stories.Clear();
             Particles.Clear();
             Marks.Clear();
+            Tears.Clear();
         }
     }
 
@@ -914,6 +1109,7 @@ namespace StickmanSaver
         {
             if (scene != null)
             {
+                try { e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; } catch { }
                 scene.Draw(e.Graphics);
             }
             else

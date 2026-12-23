@@ -107,13 +107,14 @@ namespace StickmanSaver
             if (sc.ForceNextKind >= 0)
             {
                 int fk = sc.ForceNextKind;
-                sc.ForceNextKind = -1;
                 Story fs = null;
                 if (fk == 0) fs = BuildPrank(sc, free, false);
                 else if (fk == 1) fs = BuildPeek(sc, free);
                 else if (fk == 2) fs = BuildSlip(sc, free);
                 else if (fk == 3) fs = BuildPrank(sc, free, true);
-                if (fs != null) return fs;
+                if (fs != null) { sc.ForceNextKind = -1; return fs; }
+                // no suitable pair yet (actors still walking in): keep the forced
+                // opening request for the next attempt instead of losing it.
             }
             if (total <= 0.0) return null;
 
@@ -133,15 +134,15 @@ namespace StickmanSaver
             return st;
         }
 
-        // Choose two on-stage actors on the same row, ideally 1.5–4.3 character
-        // heights apart, preferring pairs whose "behind the victim" spot and
-        // staging spot are not already occupied by bystanders.
+        // Choose two on-stage actors on the same depth band (same ground line),
+        // ideally 1.5–4.3 character heights apart, preferring pairs whose
+        // "behind the victim" spot and staging spot are not occupied by bystanders.
         private static Actor[] PickPair(Scene sc, List<Actor> free)
         {
             List<Actor[]> cands = new List<Actor[]>();
             List<float> scores = new List<float>();
             List<Actor[]> any = new List<Actor[]>();
-            for (int row = 0; row < 3; row++)
+            for (int row = 0; row < sc.BandCount; row++)
             {
                 List<Actor> list = new List<Actor>();
                 foreach (Actor a in free) if (a.Row == row) list.Add(a);
@@ -185,11 +186,7 @@ namespace StickmanSaver
                 return cands[pick];
             }
             if (any.Count > 0) return any[(int)(sc.Rand(0f, any.Count - 0.001f))];
-            Actor p = free[(int)(sc.Rand(0f, free.Count - 0.001f))];
-            Actor q = null;
-            foreach (Actor x in free) { if (x != p) { q = x; break; } }
-            if (q == null) return null;
-            return p.X <= q.X ? new Actor[] { p, q } : new Actor[] { q, p };
+            return null;   // never pair actors from different depth bands
         }
 
         private static float NudgeTarget(Scene sc, float target, float y, Actor who, float preferDir)

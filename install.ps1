@@ -44,7 +44,7 @@ Invoke-Csc @("Launcher.cs", "SuiteSettings.cs") "螢幕保護程式.exe" $launch
 
 # ---------- refuse to half-update: check every destination is writable first ----------
 $payload = @()
-foreach ($pattern in @("*.scr", "*.saver.xml", "*preview*.png", "*thumb.png", "stickman-expressions.png", "stickman-storyboard.png", "螢幕保護程式.exe", "README.md", "NEXT-STEPS.md", "handoff-report.md", "uninstall.ps1")) {
+foreach ($pattern in @("*.scr", "*.saver.xml", "*preview*.png", "*thumb.png", "stickman-expressions.png", "stickman-storyboard.png", "stickman-entrances.png", "螢幕保護程式.exe", "README.md", "NEXT-STEPS.md", "handoff-report.md", "uninstall.ps1")) {
     foreach ($f in (Get-ChildItem -Path $suite -Filter $pattern -File -ErrorAction SilentlyContinue)) {
         if ($payload -notcontains $f.Name) { $payload += $f.Name }
     }

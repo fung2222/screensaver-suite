@@ -4,8 +4,8 @@
   <name>搗蛋火柴人</name>
   <file>火柴人.scr</file>
   <order>1</order>
-  <version>3.0</version>
-  <description>日系 2D 卡通墨水火柴人：表情豐富、鬼鬼祟祟，會偷襲、偷看、跣低、扮無辜，一套套有因果嘅小故事。</description>
+  <version>3.1</version>
+  <description>日系 2D 卡通墨水火柴人由四方八面入場：撕開桌布爬出嚟、由側邊行入嚟、從天而降；表情豐富、鬼鬼祟祟，會偷襲、偷看、跣低、扮無辜，一套套有因果嘅小故事。</description>
   <thumbnail>stickman-thumb.png</thumbnail>
   <preview>stickman-preview.png</preview>
   <parameters>

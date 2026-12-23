@@ -85,7 +85,7 @@ fps／frame time、3 分鐘×4＋10 分鐘全螢幕穩定性、125%／150% DPI�
 - 舊 Stickman 約 3,500 行「純線條無五官＋塗鴉＋合作抬畫面」code 已完全移除（舊版備份只留喺 workspace `_backup`，唔入 repo）。
 - `火柴人.saver.xml`：`name` → **搗蛋火柴人**、version **3.0**、新 description／preview／thumb；9 個 parameter **id 全部保留**（count／speed／lineWidth／gait／saturation／doodle／splat／coop／damageCap）→ 舊 settings 直接沿用，只需語義更新；面板分組／slider 照舊。
 - `install.ps1`：火柴人 compile 改為 4 個 source＋`SuiteSettings.cs`；payload 加 `stickman-expressions.png`、`stickman-storyboard.png`、`uninstall.ps1`。新增 `uninstall.ps1`（可攜 `-InstallDir`、`-RemoveSettings`、`-KeepShortcut`）。
-- 新 preview：`stickman-preview.png`（/shot 預設 34.3s：偷襲→衝擊→逃走）、`stickman-thumb.png`、`stickman-expressions.png`（10 表情設定圖）、`stickman-storyboard.png`（偷看／失手／偷襲／扮無辜）。
+- 新 preview：`stickman-preview.png`（/shot 預設 15.2s：偷襲→衝擊＋撕裂／行入／跌落同時發生）、`stickman-thumb.png`、`stickman-expressions.png`（10 表情設定圖）、`stickman-storyboard.png`（偷看／失手／偷襲／扮無辜）。
 - 保留：Launcher 免改（讀 manifest）、`SuiteSettings.cs` schema 不變、全部 CLI（`/s /c /p /shot`）、單調時鐘、exit 安全機制（mouse >6px／click／key 0.7–1.3s）、`/p` 唔受控制台輸入影響、背景截圖先畫後角色。
 
 ### 參數語義（id 保留；UI label 已更新）
@@ -106,10 +106,10 @@ fps／frame time、3 分鐘×4＋10 分鐘全螢幕穩定性、125%／150% DPI�
 - **15 表情**：Relaxed／Peek／Smug／Innocent／Guilty／Surprised／Proud／Panic／Disdain／Sleepy＋Laugh／Bored／Dazed／Angry／Yawn；眼／眉／嘴分開 draw，可任意疊加（偷看＋奸笑、驚訝＋汗珠、無辜＋望天）。
 - **動畫**：gait→Bob／Sway／Squash／Lean／HeadRot；跑跳 stretch、落地 squash；Push 有 anticipation→lunge（實際向前 0.16Hc）→follow-through；圍巾延遲、呆毛、眨眼、瞳孔注視、汗珠、火花、暈眩星等 overlap／secondary motion；idle 腦有 11 種小動作＋避開人嘅漫步。
 - **導演**：beat-based（Enter／Tick／Until／MinTime／HardCap）。故事：A 偷襲（含 bored→idea 加長版）、B 偷看、C 跣低／撞到；同一 row 揀距離 1.5–4.3Hc、避開身後企位嘅 pair（scoring）；最多同時 2 套故事（預覽 1）；第一個故事強制係偷襲（或按設定）；約 60/25/15% 三段結局（踉蹌／受害人跣低／推人者自己跣低）；目擊者反應；墨跡 6 款、慢淡出、受 damageCap 硬限。
-- **排位**：兩排（0.86×／1.0×），錯位＋鬆弛 pass，預設 14 隻；4–24 隻自動縮放；預覽模式 4 隻放大。
+- **排位**：2–4 層 depth band（0.86×–1.0×）、每層 x 隨機＋鬆弛 pass；入場後全畫面四散；4–24 隻自動縮放；預覽 4 隻。
 - **QA 工具**：`/shot <png> [秒數] [seed] [寬] [高]`、`/sheet <png>`、`/shot <png> panic`；env `STICKMAN_TRACE=1` 會寫 `stickman-trace.log`（story start/done、push hit、slip、actor layout）。headless probe（workspace scripts/S2Probe.cs，唔入 repo）跑導演統計／效能。
 
-### 測試（2026-12-23 晚間實測）
+### 測試（2026-12-23 晚間實測；第一版 layout，最終版見 §8）
 - **編譯**：`install.ps1` csc.exe 4 個 saver＋launcher exit 0；火柴人 4 個 source **0 warning 0 error**（C# 5）。
 - **/shot**（最終 installed `火柴人.scr`，UseShellExecute=false）：**448ms**、exit 0、1440×860、同 `stickman-preview.png` byte-identical；同 seed 連跑兩次 hash 相同；無效路徑 `C:\Windows` → **exit 1**（303ms，寫 error log）；`/sheet` exit 0（1440×900，235KB）。
 - **/shot 尺寸**：1800×1075、2160×1290、3840×1080 全部 exit 0、正常 render（等比例 125%／150%／超闊**模擬**；唔係實機 DPI 測試）。
@@ -138,10 +138,51 @@ fps／frame time、3 分鐘×4＋10 分鐘全螢幕穩定性、125%／150% DPI�
 - 遮擋：`/s` 原本用 CreateProcess 起嘅情況下未必上到最頂（實際雙擊/Start-Process 就 OK）；已加 `TopMost=true`＋`SetWindowPos(HWND_TOPMOST)` 保險。
 - 故事太長（20–35s → 收短結尾 walk 距離、限制 bump 只喺近邊緣、staging 提早）；開場第一個 story 強制；`innocent ending` 由「行返去 B 隔籬」改為「由邊緣行入少少」。
 - 墨跡太少（240s 只有 3–4 個）→ 保持少量（唔遮桌面），文件講清楚 damageCap 係硬上限。
-- 效能：見上面 benchmark（14 隻 11.4／13.2ms；24 隻 17.5／19.8ms）。
+- 效能：見 §8 benchmark（最新：14 隻 13.3／16.1ms；24 隻 19.3／22.4ms）。
 
 ### 未測／限制（見 README「未完成／限制」）
 - 125%／150% DPI、多螢幕實機未測（只做 1800×1075、2160×1290、3840×1080 等比例 /shot 模擬）。
 - 其他三個主題（煤炭／水彩／星戰）今輪冇重跑 3 分鐘／10 分鐘（只重編譯＋launcher 主題切換／/p 預覽）。
 - UI 逐粒自動化未做；`/c` 只做咗實際開啟→標題檢查→WM_CLOSE→exit 0（冇截圖）。
 - `stick2-test.exe`、trace log 唔入 repo。
+
+
+## 8. 2026-12-23 晚間追加 — 「唔好兩排平排」：四方八面入場（用戶 feedback）
+
+### 改動
+- **入場編排**：`Scene` 開場唔再即刻擺 14 隻落兩排；所有角色 `Gone=true`、`EnterState=0`，由 `UpdateEntrances` 按 `EnterAt` 逐隻叫出場（`StartEntrance`）：
+  - `EnterKind 0` **撕開桌布**：原位加 `Tear`（`TearArt` 畫鋸齒窿：紙白撕邊、翻起紙角、墨裂紋、墨點），`Mode.Emerge` 2.55s：窿脹大 → 角色經 ellipse clip 探頭／爬出 → 彈出企好；窿留下。
+  - `EnterKind 1` **側邊行入**：`Mode.WalkTo`，由最近左右邊界外 0.62Hc 慢慢行入（0.88× 速度）。
+  - `EnterKind 2` **由頂跌落**：`Mode.DropIn`，Y = −0.9Hc → 落 home（線性、0.88–1.22s），stretch → 落地 dust＋star＋squash→反彈；影子留喺 home。
+  - `EnterKind 3` **鬼祟爬入**：`Mode.SneakTo`（0.72× 速度、踮腳、Peek 表情）由側邊潛入。
+  - 14 隻：4 tear／6 walk／2 drop／2 crawl；預覽 4 隻：tear／walk／drop／tear。0.25s 起、每 ~0.6–1.2s 一隻，最後一隻約 18–24s 企定。
+  - 全部 `Busy=true`、`Gone=true` 直到入場完成 → 導演唔會打斷入場；`ForceNextKind` 改為「等到真係起到 story 才消耗」（之前空 pair 時會白白冇咗 forced prank）。
+- **layout**：2–4 層 depth band（4 層 y=0.455/0.593/0.732/0.87H、3 層 0.56–0.87、2 層 0.675–0.865），每層 count 平均分、x 有 random shift＋jitter，鬆弛 pass（同層 0.78×minHc、鄰層 0.70×minHc）避免疊柱。`BandCount` 傳畀 `PickPair`（只配同層；唔再跨層 fallback）。
+- **`Mode.Emerge`／`Mode.DropIn`**：`StickmanAct.cs` 新 pose（Emerge：Crouch、抓邊手、彈出 JumpY、Squash；DropIn：fall stretch／落地 squash 三段）；`DrawShadow` 跌落時留喺地面並縮細。
+- **`Scene.Draw`**：先畫 `Tears`（before marks／actors）；Emerg 用 `GraphicsPath` ellipse clip 做「喺窿入面出嚟」。
+- **新 preview**：`stickman-entrances.png`（6 格：撕開／爬出／跌落／行入／爬入／四方八面），storyboard 換新 timeline 畫面；`stickman-preview.png`（15.2s）、`stickman-thumb.png` 重出；manifest description 更新；install/uninstall payload 加 entrances png。
+- 小修：`OnPaint` 明確設 `SmoothingMode.AntiAlias`；`count<=5` 角色 0.86×、tear 0.82×（4 隻唔會頂住個窿）；走路 flip 只限中間角色（避免 20s 馬拉松）；DropIn 改線性下落＋加長，低層都睇到跌落。
+
+### 測試（2026-12-23 晚間，最新 build）
+- **編譯**：`install.ps1` 4 saver＋launcher exit 0；火柴人 4 source **0 warning 0 error**（C# 5）。
+- **/shot**（installed，最新 build）：**421ms**、exit 0、1440×860、同 `stickman-preview.png` byte-identical；同 seed 兩次 hash 相同；無效路徑 `C:\Windows` → **exit 1**；`/sheet` exit 0。
+- **/shot 尺寸**：1800×1075、2160×1290、3840×1080 → exit 0、正常 render（等比例 125%／150%／超闊**模擬**）。
+- **/c**：開窗「搗蛋火柴人 · 火柴人 2.0」→ WM_CLOSE → exit 0。
+- **/s 退出**：滑鼠 → **1028ms**、exit 0。
+- **/p（Launcher）**：預設選中「搗蛋火柴人」、preview child title 正確；切換 水彩→星戰→煤炭 正常；關閉後（扣返 hidden soak 嘅 process）0 殘留；新 `launcher-window.png`（1196×799）見到 entrance preview（一隻喺 torn hole 探頭）。
+- **參數**：count=4／24 → exit 0；count=4 = 兩層、角色 0.86×、tear 0.82×（4 隻）；count=24 = 4 層 6 隻；測完 settings 還原。
+- **導演 headless（含入場）**：
+  - seed 4242 300s：kind0 8／kind1 7／kind2 9／kind3 6；max story 31.2s；maxMarks 2；入場最尾 23.9s；maxZeroStoryGap 5.0s（開場入場）；NaN 0、OOB 0；tears 最多 4。
+  - seed 777 300s：kind0 11／kind1 9／kind2 2／kind3 5；max story 32.3s；入場最尾 20.9s；gap 5.3s；NaN 0、OOB 0。
+  - seed 20261223 **600s／10 分鐘邏輯 soak**：kind0 23／kind1 14／kind2 9／kind3 10；max story 32.6s；maxMarks 4；入場最尾 17.8s；gap 5.2s；NaN 0、OOB 0；lastStoryEnd 591.4s。
+- **效能 benchmark**（offscreen GDI+，Update+Draw，20s warmup＋300 frames，已包含 4 個 tear；**唔係**上屏 composited fps）：
+  - 14 隻：1440×860 **13.3ms（75.2fps）**；1920×1080 **16.1ms（62.2fps）**；1280×720 11.7ms（85.1fps）。
+  - 24 隻：1440×860 19.3ms（51.8fps）；1920×1080 22.4ms（44.7fps）；1280×720 17.9ms（56.0fps）。
+  - 比上一版慢 ~2–3ms：tear 繪製＋真全屏 OnPaint 開咗 AntiAlias。
+- **穩定性（全螢幕 /s，1920×1080，hidden Win32 desktop）**：
+  - **3 分鐘**：181.2s 完成、alive、平均 **0.617 核 CPU**、WS 60.1→70.7MB（peak 71.8）、handles ≤492、WM_CLOSE → **exit 0**（41ms）。
+  - **10 分鐘**：601.7s 完成、alive、平均 **0.659 核 CPU**、WS 60.0→68.8MB（peak 71.9）、handles ≤496、WM_CLOSE → **exit 0**（24ms）；冇 crash／hang、memory 持平（3 分鐘 70.7MB → 10 分鐘 68.8MB）。
+  - 真桌面 `/s` 長測仍被用戶滑鼠移動中止（trace：`panic: mousemove` → exit 0）；所以長測用 hidden desktop。受控 24s 監察 topmost 正常。
+- **安裝／解除安裝**：temp install→uninstall（shortcut 保留）→真 uninstall→再 install **25 檔**（加咗 `stickman-entrances.png`）＋捷徑＋registry 一致；settings 前後 hash 相同。
+- **`STICKMAN_TRACE`**（env）：actor band／enter、entrance start/done、story start/done、push hit、slip、panic 原因 → `stickman-trace.log`（已 gitignore）。
+

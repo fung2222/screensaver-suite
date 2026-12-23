@@ -75,16 +75,22 @@ $p = [Diagnostics.Process]::Start($psi); $p.WaitForExit(); $p.ExitCode
 - 新角色：日系 2D 墨水大頭火柴人，15 表情（10 主＋5 額外），眼／眉／嘴獨立，紅圍巾／呆毛／腮紅／圓手。
 - 新 code：`StickmanAct.cs`（Actor 狀態機＋idle 腦＋Pose/Fx/Mark）、`StickmanArt.cs`（角色、表情、墨線、FX、墨跡、`/sheet`）、`StickmanStory.cs`（beat 劇本導演：偷襲／偷看／跣低／無聊→鬼主意；目擊者；墨跡）。
 - 設定 id 全部保留，語義：`gait`→卡通彈性、`doodle`→惡作劇傾向、`splat`→笑料意外頻率、`coop`→群體互動、`damageCap`→墨跡面積上限。
-- 新 CLI：`/sheet <png>`、`/shot <png> [秒數] [seed] [寬] [高]`（預設 34.3s／seed 20261223）、`/shot <png> panic`；`STICKMAN_TRACE=1` 開發 trace。
+- 新 CLI：`/sheet <png>`、`/shot <png> [秒數] [seed] [寬] [高]`（預設 15.2s／seed 20261223）、`/shot <png> panic`；`STICKMAN_TRACE=1` 開發 trace。
 - 新資產：`stickman-preview.png`／`stickman-thumb.png`／`stickman-expressions.png`／`stickman-storyboard.png`；manifest 3.0；`uninstall.ps1`。
 - 測試／數字見 README「火柴人 2.0」一節與 `handoff-report.md` §7。
 
 ### 火柴人 2.0 仍可打磨（非阻塞）
 1. 125%／150% DPI、多螢幕實機（今輪只做等比例 /shot 模擬）。
 2. 預覽 `/p`（4 隻）長時間觀感、縮放後表情可讀性（現有 464×261 截圖 OK）。
-3. 24 隻密度：可考慮自動 3 排或再縮細；現時 24 隻兩排 12 會偏擠。
+3. 24 隻密度：現時 4 層 6 隻／層，偏擠；可再自動縮細或改 5 層。
 4. 更多故事變體（例如拍肩、遞香蕉皮、多人圍觀竊笑、偷看被反嚇）；目前 4 種劇本＋3 段結局＋目擊者已夠日常。
 5. damageCap 想更易見效：可於低值（1–2%）示範，或加「墨跡密度」選項；預設保持克制。
 6. 多螢幕下 `/s` 用 VirtualScreen 一張大 bitmap（1920×1080 實測 ~13ms/frame；4K 可能 40–60ms → 可考慮只畫主屏或減 count）。
 7. idle 腦可再加配音效感（而家只有 ♪ 視覺 note）；唇形（Whistle）可再明顯啲。
 8. `Cfg` 既有 user settings：id 相同所以照用；`lineWidth` 舊版可能未用過，現在有效。
+
+### 追加：四方八面入場（2026-12-23 晚間，用戶 feedback「唔好兩排平排」）
+- `Scene` 新 entrance 編排：`UpdateEntrances`／`StartEntrance`；`Actor.EnterKind` 0=撕開桌布（`Mode.Emerge`＋`TearArt`）、1=側邊行入（`WalkTo`）、2=由頂跌落（`Mode.DropIn`）、3=鬼祟爬入（`SneakTo`）。全部角色開場 `Gone/Busy`，0.25s 起逐隻出場；14 隻 = 4 tear／6 walk／2 drop／2 crawl。
+- Layout：2–4 層 depth band（y 0.455–0.87H）＋每層隨機 x＋鬆弛 pass；`BandCount`；`PickPair` 只配同層（唔再跨層 fallback）。story pair 要同層；witness 可跨層。
+- 窿（`Tear`）唔會自動消失（最多 12）；`stickman-entrances.png` 新 preview；`/shot` 預設改 15.2s。
+- 仍有得玩：由 taskbar／視窗邊「爬出」、窿慢慢修復、入場速度曲線、其它入場方式（吊住上邊、反轉跌下）、多一個「入場密度」setting。

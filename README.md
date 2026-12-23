@@ -38,7 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 - `/c`：說明 MessageBox
 - `/p [hwnd]`：容器預覽（控制台即時預覽用；唔受控制台滑鼠／鍵盤影響；parent 關閉自動退出）
 - `/shot <png>`：離線 1440×860 預覽 PNG（唔彈全螢幕；失敗回傳非零 exit code）
-- 火柴人另有：`/sheet <png>`（10 表情設定圖，1440×900）；`/shot <png> [秒數] [seed] [寬] [高]`（自訂 QA 尺寸；預設 34.3 秒／seed 20261223 係「偷襲 → 衝擊 → 逃走」嗰刻）；`/shot <png> panic`（驚慌退場示意）。
+- 火柴人另有：`/sheet <png>`（10 表情設定圖，1440×900）；`/shot <png> [秒數] [seed] [寬] [高]`（自訂 QA 尺寸；預設 15.2 秒／seed 20261223 係「偷襲衝擊＋撕裂／行入／跌落同時發生」嗰刻）；`/shot <png> panic`（驚慌退場示意）。
 - 幾何水彩另有 `/shot <png> [palette] [seed] [background] [time]` 方便出唔同構圖。
 - 星球大戰另有 `/bench w h frames`（只量 scene 更新 CPU 時間）同 `/sim`（開發用）。
 
@@ -84,7 +84,15 @@ ChatGPT 嘅 `screensaver-suite-source-update.zip` 已喺 Windows 11 編譯＋驗
 - **造型**：大頭（頭高約身長 0.72 倍）、米白紙感身體、粗幼不一手繪墨線＋淡紙暈、豆豆眉、獨立左右眼／眉／嘴、紅色圍巾（兩條尾跟住跑動飄）、呆毛、腮紅、圓手、布鞋、落地影。
 - **15 個表情**：正常放鬆、偷偷觀察、狡猾奸笑、假裝無辜、心虛、驚訝、得意、驚慌、不屑、睡眼惺忪；另有大笑、無聊、暈眩、生氣、打呵欠（`Expr` enum）。眼、眉、嘴分開畫，表情可以獨立組合（例如偷看＋奸笑、驚訝＋汗珠、無辜＋向上望）。
 - **動畫原理**：`Bob / Sway / Squash / Lean / HeadRot` 跟「卡通彈性」；跑跳 stretch、落地／起身 squash、推人前有 anticipation → lunge → follow-through；圍巾延遲、呆毛、眨眼、瞳孔注視、汗珠、閃光、暈眩星等 secondary motion。角色有獨立 idle 腦：發呆、望東望西、無聊、玩手指、雙手背後、伸懶腰、打呵欠、抓頭、單腳平衡、傻笑、坐下、漫步（漫步會避開其他人）。
-- **排位**：兩排（後排 0.86×、前排 1.0×、上下錯位），再跑鬆弛 pass 避免前後排疊成柱；預設 14 隻；4–24 隻自動縮放。`/p` 預覽模式只用 4 隻、放大少少，睇得清表情。
+- **排位**：**唔再係兩排平排** — 2–4 層 depth band（y 約 0.455H–0.87H，上層 0.86×、下層 1.0×），每層 x 隨機錯開＋鬆弛 pass 避免同層／鄰層疊成柱；入場後全畫面四散（上／中／左／右／角落）。預設 14 隻；4–24 隻自動縮放。`/p` 預覽 4 隻、兩層、放大少少。
+
+### 四方八面入場（2026-12-23 晚間追加，回應「唔好兩排平排」feedback）
+- **開場唔係排好兩行**：全部角色一開始隱形，跟住喺唔同時間、唔同位置逐隻出場；14 隻嘅分配係 **4 隻撕開桌布爬出嚟、6 隻由左右邊慢慢行入嚟、2 隻由頭頂跌落嚟、2 隻鬼祟踮腳爬入嚟**（4 隻預覽：撕開／行入／跌落／撕開）。入場由 0.25s 開始、大約 12–13s 內全部開始，最後一隻約 18–24s 企定。
+- **撕開桌布**：喺角色嘅「屋企」位置突然撕出鋸齒窿（紙白撕邊、翻起紙角、墨裂紋、墨點）；角色喺窿入面探頭（眼仔睩睩）→ 雙手扒住邊 → 成隻爬出嚟 → 彈一下企好；個窿會留喺牆紙（成個 session，最多 12 個）。窿可以喺正中間、上面、左／右、角落——唔一定係下面。
+- **跌落**：由上邊（Y≈−0.9Hc）跌落嚟，stretch → 落地 squash＋塵＋星；**行入**：由最近嘅左右邊慢慢行（速度 0.88×）；**爬入**：踮腳用 Sneak 步（0.72×）鬼祟潛入。
+- **企位**：2–4 層 depth band（y≈0.455H–0.87H，上層 0.86×、下層 1.0×），每層 x 隨機錯開，鬆弛 pass 令同層／鄰層唔會疊成柱；入場後全畫面四散（上中下左右角落都有），唔再係下面兩行。
+- **故事照跑**：pair 只會喺同一層（同一條 ground line）揀；觀眾可以跨層。第一個故事仍然強制「偷襲」，但會等到同層有兩隻已入場先開演（約 5–6s 就有；唔會因為等唔到而冇咗個 opening）；其他人繼續慢慢入場，形成「一邊有人偷襲、一邊有人爬出嚟／跌落嚟」嘅熱鬧畫面。
+- 檔案：`Stickman.cs` 新增 `UpdateEntrances`／`StartEntrance`、`Mode.Emerge`／`Mode.DropIn`；`StickmanAct.cs` 新 entrance fields＋兩個 mode 嘅 pose；`StickmanArt.cs` 新 `TearArt`（鋸齒窿）＋跌落影子；新 preview **`stickman-entrances.png`** 6 格分鏡；`stickman-preview.png` 改咗做 15.2s（偷襲 impact＋撕裂／行入／跌落同時發生）。
 
 ### 導演（唔係隨機抽動作）
 `StickmanStory.cs` 係 beat-based 劇本：每個 beat 有 Enter／Tick／Until／MinTime／HardCap；`StoryFactory.TryCreate` 依「惡作劇傾向／笑料意外頻率／群體互動」加權，只揀空閒角色，唔會打斷進行中嘅戲。
@@ -104,37 +112,38 @@ ChatGPT 嘅 `screensaver-suite-source-update.zip` 已喺 Windows 11 編譯＋驗
 ### 指令（火柴人）
 - `/s`、`/c`、`/p [hwnd]` 同以前一樣；`/c` message box 標題「搗蛋火柴人 · 火柴人 2.0」。
 - `/sheet <png>`：1440×900 十表情設定圖。
-- `/shot <png> [秒數] [seed] [寬] [高]`：預設 34.3 秒、seed 20261223 → 偷襲衝擊嗰刻（`stickman-preview.png`）；可自訂尺寸，例如 `/shot out.png 34.3 20261223 1800 1075`。
+- `/shot <png> [秒數] [seed] [寬] [高]`：預設 15.2 秒、seed 20261223 → 偷襲衝擊＋撕裂／行入／跌落同時發生（`stickman-preview.png`）；可自訂尺寸，例如 `/shot out.png 15.2 20261223 1800 1075`。
 - `/shot <png> panic`：驚慌退場示意。
 
-### 本輪測試（2026-12-23 晚間實測）
-- **編譯**：`install.ps1` csc.exe 4 個 saver＋launcher exit 0；火柴人 4 個 source **0 warning 0 error**（C# 5）。
-- **/shot**（最終 installed `火柴人.scr`，UseShellExecute=false）：**448ms**、exit 0、1440×860、同 `stickman-preview.png` byte-identical；同 seed 連跑兩次 hash 相同；無效路徑 `C:\Windows` → **exit 1**（303ms，寫 error log）；`/sheet` exit 0（1440×900，235KB）。
-- **/shot 尺寸**：1800×1075、2160×1290、3840×1080 全部 exit 0、正常 render（等比例 125%／150%／超闊**模擬**；唔係實機 DPI 測試）。
-- **/c**：`test-c.ps1` → 開 `/c` → 窗口「搗蛋火柴人 · 火柴人 2.0」→ WM_CLOSE → exit 0。
-- **/s 退出**：滑鼠 >6px → **1007ms**（另 1014、1048、1057、1059ms），exit 0。
-- **/p（Launcher）**：`test-launcher5.ps1`：預設選中「搗蛋火柴人」、preview 子程序 title「搗蛋火柴人」；切換 水彩→星戰→煤炭 子程序有換；關 launcher 後 leftover=[]；`launcher-window.png` 已換成 Stickman 2.0 live 截圖（1196×799 PrintWindow）。
-- **參數**：count=4／24、speed=1.5+saturation=20、doodle=coop=splat=0 嘅 `/shot` 全部 exit 0、hash 各不同；count=4（4 隻大頭）／24（24 隻細）有圖檢視；三個傾向 0 只 idle、唔 crash；測完 settings 還原（hash 相同）。
-- **導演 headless**（S2Probe，`Scene.Update` 1/30s，無 UI）：
-  - seed 4242 300s：kind0 14／kind1 7／kind2 7／kind3 4；max story 33.9s；maxBusy 6；maxMarks 3；maxParticles 11；NaN 0、OOB 0；maxZeroStoryGap 0.9s。
-  - seed 777 300s：kind0 12／kind1 7／kind2 6／kind3 6；max story 32.5s；maxMarks 2；NaN 0、OOB 0。
-  - seed 20261223 **600s／10 分鐘邏輯 soak**：kind0 22／kind1 13／kind2 15／kind3 11；max story 32.5s；maxBusy 6；maxMarks 4；maxParticles 14；NaN 0、OOB 0；maxZeroStoryGap 0.4s；最後 0.5s 仍有故事運行。
-- **效能 benchmark**（offscreen GDI+，Update+Draw，300 frames，含背景；**唔係**上屏 composited fps）：
-  - 14 隻：1440×860 **11.4ms（88.0fps）**；1920×1080 **13.2ms（75.5fps）**；1280×720 10.5ms（95.3fps）。
-  - 24 隻：1440×860 17.5ms（57.1fps）；1920×1080 19.8ms（50.6fps）；1280×720 16.4ms（60.9fps）。
-  - 動畫 timer interval 30ms（≈33fps）；繪圖成本低過 frame budget。
-- **穩定性（全螢幕 /s，1920×1080）**：- **穩定性（全螢幕 /s，1920×1080）**：
-  - 方法：真實 1920×1080 全螢幕 `/s` 放喺獨立 Win32 desktop（`HiddenDesk.cs` QA 工具，唔入 repo）跑，用 `PrintWindow` 影 1920×1080 畫面確認真係畫緊，避開真實桌面嘅滑鼠干擾。
-  - **3 分鐘**：180s 完成（181.0s）、alive、samples 90、平均 **0.415 核 CPU**、WS 63.3→63.1MB（peak 71.9MB）、handles ≤503、WM_CLOSE → **exit 0**（27ms）。
-  - **10 分鐘**：600s 完成（601.3s）、alive、samples 299、平均 **0.394 核 CPU**、WS 71.0→63.5MB（peak 71.9MB）、handles ≤505、WM_CLOSE → **exit 0**（23ms）；冇 crash／hang、memory 冇升勢。
-  - 真實桌面 `/s` 長測：兩次 3 分鐘嘗試分別 173s、44s 後被使用者滑鼠移動中止（trace：`panic: mousemove` → exit 0，約 1.0s）；兩次 10 分鐘嘗試 2s 內被滑鼠中止。全部係安全退出（唔係 crash）。受控 24s 監察 `TopMost` 一直保持（ex-style 0x10008）；亦見過一次長測期間被 Explorer 蓋過（當時有人操作），原因未 100% 確定。
-- **安裝／解除安裝**：temp install 24 檔 → `uninstall.ps1 -InstallDir … -KeepShortcut` 清空 temp、shortcut 保留；真 uninstall → 移除 24 檔＋資料夾＋桌面捷徑（settings hash 不變）；再 install → 24 檔＋捷徑＋registry `SCRNSAVE.EXE …\火柴人.scr`／timeout 300／Active 1；settings 前後 hash 相同（`681E9EC487C4…`）。
-- **`STICKMAN_TRACE`**（env）開發 trace：story start/done、push hit、slip、actor layout、panic 原因（例如 `panic: mousemove`）→ 寫 `stickman-trace.log`（已 gitignore）。
+### 本輪測試（2026-12-23 晚間實測，最新 entrance build）
+- **編譯**：`install.ps1` 4 saver＋launcher exit 0；火柴人 4 source **0 warning 0 error**（C# 5）。
+- **/shot**（installed，最新 build）：**421ms**、exit 0、1440×860、同 `stickman-preview.png` byte-identical；同 seed 兩次 hash 相同；無效路徑 `C:\Windows` → **exit 1**；`/sheet` exit 0。
+- **/shot 尺寸**：1800×1075、2160×1290、3840×1080 → exit 0、正常 render（等比例 125%／150%／超闊**模擬**）。
+- **/c**：開窗「搗蛋火柴人 · 火柴人 2.0」→ WM_CLOSE → exit 0。
+- **/s 退出**：滑鼠 → **1028ms**、exit 0。
+- **/p（Launcher）**：預設選中「搗蛋火柴人」、preview child title 正確；切換 水彩→星戰→煤炭 正常；關閉後（扣返 hidden soak 嘅 process）0 殘留；新 `launcher-window.png`（1196×799）見到 entrance preview（一隻喺 torn hole 探頭）。
+- **參數**：count=4／24 → exit 0；count=4 = 兩層、角色 0.86×、tear 0.82×（4 隻）；count=24 = 4 層 6 隻；測完 settings 還原。
+- **導演 headless（含入場）**：
+  - seed 4242 300s：kind0 8／kind1 7／kind2 9／kind3 6；max story 31.2s；maxMarks 2；入場最尾 23.9s；maxZeroStoryGap 5.0s（開場入場）；NaN 0、OOB 0；tears 最多 4。
+  - seed 777 300s：kind0 11／kind1 9／kind2 2／kind3 5；max story 32.3s；入場最尾 20.9s；gap 5.3s；NaN 0、OOB 0。
+  - seed 20261223 **600s／10 分鐘邏輯 soak**：kind0 23／kind1 14／kind2 9／kind3 10；max story 32.6s；maxMarks 4；入場最尾 17.8s；gap 5.2s；NaN 0、OOB 0；lastStoryEnd 591.4s。
+- **效能 benchmark**（offscreen GDI+，Update+Draw，20s warmup＋300 frames，已包含 4 個 tear；**唔係**上屏 composited fps）：
+  - 14 隻：1440×860 **13.3ms（75.2fps）**；1920×1080 **16.1ms（62.2fps）**；1280×720 11.7ms（85.1fps）。
+  - 24 隻：1440×860 19.3ms（51.8fps）；1920×1080 22.4ms（44.7fps）；1280×720 17.9ms（56.0fps）。
+  - 比上一版慢 ~2–3ms：tear 繪製＋真全屏 OnPaint 開咗 AntiAlias。
+- **穩定性（全螢幕 /s，1920×1080，hidden Win32 desktop）**：
+  - **3 分鐘**：181.2s 完成、alive、平均 **0.617 核 CPU**、WS 60.1→70.7MB（peak 71.8）、handles ≤492、WM_CLOSE → **exit 0**（41ms）。
+  - **10 分鐘**：601.7s 完成、alive、平均 **0.659 核 CPU**、WS 60.0→68.8MB（peak 71.9）、handles ≤496、WM_CLOSE → **exit 0**（24ms）；冇 crash／hang、memory 持平（3 分鐘 70.7MB → 10 分鐘 68.8MB）。
+  - 真桌面 `/s` 長測仍被用戶滑鼠移動中止（trace：`panic: mousemove` → exit 0）；所以長測用 hidden desktop。受控 24s 監察 topmost 正常。
+- **安裝／解除安裝**：temp install→uninstall（shortcut 保留）→真 uninstall→再 install **25 檔**（加咗 `stickman-entrances.png`）＋捷徑＋registry 一致；settings 前後 hash 相同。
+- **`STICKMAN_TRACE`**（env）：actor band／enter、entrance start/done、story start/done、push hit、slip、panic 原因 → `stickman-trace.log`（已 gitignore）。
 
 ### 已知限制（火柴人 2.0）
-- 4–24 隻以外唔接受（manifest min/max 同 Cfg clamp）；預設 14 隻。`count=24` 時角色會幾密（自動縮細，但兩排 12 隻會睇落擠）。
+- 4–24 隻以外唔接受（manifest min/max 同 Cfg clamp）；預設 14 隻。`count=24` 時角色會幾密（自動縮細、4 層，但睇落仍擠）。
 - 墨跡上限預設 12% 好少會觸頂（設計上唔想遮住桌面）；想睇到上限效果可調低到 1–2%。
 - 「群體互動＝0」時偷看故事停用、目擊者都唔會出現，只剩偷襲／跣低；三個傾向全 0 就只會 idle（唔會 crash）。
+- 撕開窿會留到 session 完（唔會自動補返）；預設 14 隻 4 個窿、24 隻 6 個、4–5 隻 2 個（縮細 0.82×）。
+- 入場頭 ~24s 陸續有角色未企定（設計）；`/shot` 15.2s 就係貪佢同時有入場＋偷襲。同層暫時冇兩隻 free 嘅話，套故事會等 1.4s 再試。
 - 真正多螢幕／125%–150% DPI 仲未實機測（見下面）。
 - 長測期間見過一次全螢幕窗被 Explorer 蓋過（當時桌面有人手動操作）；受控 24s 監察 topmost 正常（ex-style 0x10008）。如遇到，動一動滑鼠即退。
 
@@ -147,4 +156,4 @@ ChatGPT 嘅 `screensaver-suite-source-update.zip` 已喺 Windows 11 編譯＋驗
 - 星球大戰 3D 已達到真 3D、可運行；30fps 未直接量測；極端低階 GPU 未測。
 - 水彩 quality（慳電／平衡／高）已接線但未逐檔位量 fps。
 - 火柴人 2.0：3 分鐘＋10 分鐘 fullscreen soak（hidden desktop）＋/c、參數／尺寸模擬已測（見上面）；**未做** 125%／150% DPI 實機、多螢幕實機、其他主題新一輪長時間穩定性（舊結果只作參考）；真實桌面長測被使用者滑鼠打斷（exit 0），詳見上。
-- 火柴人 2.0 300 幀 offscreen GDI+ benchmark（Update+Draw，14 隻，1440×860）：平均 11.4ms／frame（88fps）；1920×1080：13.2ms（75.5fps）；24 隻：17.5ms（57.1fps）／19.8ms（50.6fps）。呢個係 CPU 繪圖成本，唔係上屏 composited fps。
+- 火柴人 2.0 offscreen GDI+ benchmark（Update+Draw，20s warmup 後 300 frames，14 隻）：1440×860 13.3ms（75.2fps）；1920×1080 16.1ms（62.2fps）；24 隻：19.3ms（51.8fps）／22.4ms（44.7fps）。呢個係 CPU 繪圖成本，唔係上屏 composited fps。

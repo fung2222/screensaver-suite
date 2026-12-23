@@ -350,12 +350,14 @@ namespace StickmanSaver
             float h = a.Hc;
             float jump = Math.Max(0f, a.P.JumpY) / (0.20f * h);
             float sc = 1f - Math.Min(0.55f, jump * 0.6f);
+            float sy = a.Y;
+            if (a.Mode == Mode.DropIn && !a.EnterLanded) { sy = a.EnterHomeY; sc *= 0.55f; }
             float rx = 0.255f * h * sc;
             float ry = 0.055f * h * sc;
             using (SolidBrush b1 = new SolidBrush(Color.FromArgb(34, 16, 18, 24)))
-                g.FillEllipse(b1, a.X - rx, a.Y - ry * 0.55f, rx * 2f, ry * 2f);
+                g.FillEllipse(b1, a.X - rx, sy - ry * 0.55f, rx * 2f, ry * 2f);
             using (SolidBrush b2 = new SolidBrush(Color.FromArgb(30, 16, 18, 24)))
-                g.FillEllipse(b2, a.X - rx * 0.72f, a.Y - ry * 0.42f, rx * 1.44f, ry * 1.4f);
+                g.FillEllipse(b2, a.X - rx * 0.72f, sy - ry * 0.42f, rx * 1.44f, ry * 1.4f);
         }
 
         // World position of a local (x forward, y down, origin at feet) point.
@@ -1011,6 +1013,116 @@ namespace StickmanSaver
     // ---------------------------------------------------------------------
     //  Expression sheet ( /sheet mode ) — used for docs & visual QA
     // ---------------------------------------------------------------------
+    // =====================================================================
+    //  TearArt — a jagged ripped hole in the "wallpaper" that a prankster
+    //  crawls out of: paper-white torn rim, dark ink void, curled paper flaps,
+    //  ink cracks and a few flicked specks.
+    // =====================================================================
+    static class TearArt
+    {
+        static float Hash(float seed, int i)
+        {
+            float v = (float)Math.Sin(seed * 12.9898f + i * 78.233f) * 43758.5453f;
+            return v - (float)Math.Floor(v);
+        }
+
+        static float EaseOut(float t)
+        {
+            if (t < 0f) t = 0f; if (t > 1f) t = 1f;
+            float u = 1f - t; return 1f - u * u * u;
+        }
+
+        public static void Draw(Graphics g, Tear t, float time)
+        {
+            if (t == null || t.Age < 0f) return;
+            float grow = t.Age < 0.30f ? (0.22f + 0.78f * EaseOut(t.Age / 0.30f)) : 1f;
+            if (t.Age >= 0.30f && t.Age < 0.44f) grow += 0.05f * (float)Math.Sin((t.Age - 0.30f) / 0.14f * Math.PI);
+            float rx = t.W * 0.5f * grow, ry = t.H * 0.5f * grow;
+            if (rx < 2.5f) return;
+            float shake = t.Age < 0.25f ? (float)Math.Sin(t.Age * 95f) * 2.8f * (1f - t.Age / 0.25f) : 0f;
+            float cx = t.X + shake, cy = t.Y;
+
+            int n = 20;
+            PointF[] outer = new PointF[n];
+            PointF[] inner = new PointF[n];
+            for (int i = 0; i < n; i++)
+            {
+                float ang = (float)(i * 2.0 * Math.PI / n);
+                float spikes = (i % 2 == 0) ? 1.00f : 0.86f;
+                float noise = 0.90f + 0.16f * Hash(t.Seed, i) + 0.07f * (float)Math.Sin(i * 1.7f + t.Seed);
+                float r = spikes * noise;
+                outer[i] = new PointF(cx + (float)Math.Cos(ang) * rx * 1.13f * r, cy + (float)Math.Sin(ang) * ry * 1.13f * r);
+                inner[i] = new PointF(cx + (float)Math.Cos(ang) * rx * r, cy + (float)Math.Sin(ang) * ry * r);
+            }
+            using (GraphicsPath pOuter = new GraphicsPath())
+            using (GraphicsPath pInner = new GraphicsPath())
+            {
+                pOuter.AddPolygon(outer);
+                pInner.AddPolygon(inner);
+                using (SolidBrush rim = new SolidBrush(Color.FromArgb(250, 247, 238)))
+                    g.FillPath(rim, pOuter);
+                using (LinearGradientBrush hole = new LinearGradientBrush(new RectangleF(cx - rx, cy - ry, rx * 2f, ry * 2f),
+                    Color.FromArgb(255, 27, 29, 36), Color.FromArgb(255, 7, 8, 11), 90f))
+                    g.FillPath(hole, pInner);
+                using (Pen innerPen = new Pen(Color.FromArgb(80, 255, 248, 232), Math.Max(1f, 0.012f * t.H)))
+                    g.DrawPath(innerPen, pInner);
+                using (Pen rimPen = new Pen(Color.FromArgb(70, 40, 38, 36), Math.Max(1f, 0.012f * t.H)))
+                    g.DrawPath(rimPen, pOuter);
+            }
+
+            // ink cracks radiating out of the rip
+            using (Pen crack = new Pen(Color.FromArgb(150, 22, 22, 26), Math.Max(1.2f, 0.018f * t.H)))
+            {
+                crack.StartCap = LineCap.Round; crack.EndCap = LineCap.Round;
+                for (int k = 0; k < 6; k++)
+                {
+                    double a = Hash(t.Seed + 5f, k) * 6.283f;
+                    float x0 = cx + (float)Math.Cos(a) * rx * 1.12f;
+                    float y0 = cy + (float)Math.Sin(a) * ry * 1.12f;
+                    float l1 = (0.09f + 0.11f * Hash(t.Seed + 9f, k)) * t.H;
+                    float x1 = x0 + (float)Math.Cos(a + 0.22f) * l1, y1 = y0 + (float)Math.Sin(a + 0.22f) * l1;
+                    g.DrawLine(crack, x0, y0, x1, y1);
+                    g.DrawLine(crack, x1, y1, x1 + (float)Math.Cos(a - 0.55f) * l1 * 0.42f, y1 + (float)Math.Sin(a - 0.55f) * l1 * 0.42f);
+                }
+            }
+
+            // curled-back paper flaps around the rim
+            for (int k = 0; k < 3; k++)
+            {
+                double a = Hash(t.Seed + 21f, k) * 6.283f;
+                float ax = cx + (float)Math.Cos(a) * rx * 0.95f;
+                float ay = cy + (float)Math.Sin(a) * ry * 0.95f;
+                float dirx = (float)Math.Cos(a + 0.8f), diry = (float)Math.Sin(a + 0.8f);
+                float fl = (0.20f + 0.12f * Hash(t.Seed + 31f, k)) * t.H;
+                float px = -diry, py = dirx;
+                PointF p1 = new PointF(ax - px * 0.055f * t.H, ay - py * 0.055f * t.H);
+                PointF p2 = new PointF(ax + px * 0.055f * t.H, ay + py * 0.055f * t.H);
+                PointF tip = new PointF(ax + dirx * fl + px * 0.065f * t.H, ay + diry * fl + py * 0.065f * t.H);
+                using (SolidBrush fb = new SolidBrush(Color.FromArgb(246, 241, 229)))
+                using (Pen fp = new Pen(Color.FromArgb(40, 36, 34), Math.Max(1.2f, 0.017f * t.H)))
+                {
+                    fp.LineJoin = LineJoin.Round;
+                    g.FillPolygon(fb, new PointF[] { p1, tip, p2 });
+                    g.DrawPolygon(fp, new PointF[] { p1, tip, p2 });
+                }
+            }
+
+            // a few ink specks flicked out by the rip
+            using (SolidBrush speck = new SolidBrush(Color.FromArgb(125, 24, 24, 28)))
+            {
+                for (int k = 0; k < 5; k++)
+                {
+                    double a = Hash(t.Seed + 41f, k) * 6.283f;
+                    float d = 0.58f + 0.30f * Hash(t.Seed + 51f, k);
+                    float sx = cx + (float)Math.Cos(a) * rx * d;
+                    float sy = cy + (float)Math.Sin(a) * ry * d;
+                    float ss = (0.012f + 0.018f * Hash(t.Seed + 61f, k)) * t.H;
+                    g.FillEllipse(speck, sx, sy, ss * 2f, ss * 2f);
+                }
+            }
+        }
+    }
+
     static class SheetArt
     {
         public static readonly Expr[] Showcase = new Expr[]

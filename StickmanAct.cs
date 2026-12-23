@@ -23,7 +23,7 @@ namespace StickmanSaver
     enum Mode
     {
         Stand, WalkTo, SneakTo, RunTo, Offstage, Peek, Sit, Down,
-        Push, Slip, Startle, Idea, GetUp, Laugh, Panic
+        Push, Slip, Startle, Idea, GetUp, Laugh, Panic, Emerge, DropIn
     }
 
     enum IdleKind
@@ -77,6 +77,12 @@ namespace StickmanSaver
         public float AreaPx;         // rough opaque footprint for the coverage budget
     }
 
+    // A torn-paper hole in the wallpaper that a prankster crawls out of.
+    class Tear
+    {
+        public float X, Y, W, H, Seed, Age;
+    }
+
     // ---------------------------------------------------------------------
 
     class Actor
@@ -101,6 +107,15 @@ namespace StickmanSaver
 
         public float PeekAmt, PeekTarget;
         public bool PeekLeft;
+
+        // entrance choreography (0 = tear wallpaper & crawl out, 1 = stroll in,
+        // 2 = drop in from top, 3 = sneaky crawl in)
+        public int EnterKind;
+        public int EnterState;          // 0 waiting, 1 active, 2 done
+        public float EnterAt, EnterT, EnterDur;
+        public float EnterHomeX, EnterHomeY;
+        public float EnterSide;         // -1 from left edge, +1 from right edge
+        public bool EnterLanded;
 
         public float GazeX, GazeY, GazeCX, GazeCY;
         public float WalkPhase;
@@ -355,6 +370,46 @@ namespace StickmanSaver
                         IdleTimer = 1.6f;
                     }
                     break;
+                case Mode.Emerge:
+                {
+                    EnterT += dt;
+                    float eu = EnterT / Math.Max(0.01f, EnterDur);
+                    Expr = eu < 0.28f ? Expr.Peek : (eu < 0.56f ? Expr.Smug : (eu < 0.86f ? Expr.Proud : Expr.Relaxed));
+                    if (EnterT >= EnterDur)
+                    {
+                        Mode = Mode.Stand;
+                        ModeT = 0f;
+                        Completed++;
+                        IdleTimer = 1.6f;
+                    }
+                    break;
+                }
+                case Mode.DropIn:
+                {
+                    EnterT += dt;
+                    float u = EnterT / Math.Max(0.01f, EnterDur);
+                    float fallU = Math.Min(1f, u / 0.68f);
+                    float fall = fallU;   // mostly steady fall so the drop is actually visible
+                    Y = EnterHomeY - (1f - fall) * (EnterHomeY + 0.90f * Hc);
+                    Expr = u < 0.80f ? Expr.Surprised : Expr.Relaxed;
+                    if (u >= 0.68f && !EnterLanded)
+                    {
+                        EnterLanded = true;
+                        Y = EnterHomeY;
+                        for (int i = 0; i < 5; i++)
+                            sc.Fx(FxKind.Dust, X + (i - 2) * 0.085f * Hc, Y - 0.01f * Hc, (i - 2) * 0.55f, 26f, 0.45f, 0.085f * Hc, Seed + i);
+                        sc.Fx(FxKind.Star, X + 0.16f * Hc, Y - 0.60f * Hc, 18f, -44f, 0.55f, 0.11f * Hc, Seed + 5f);
+                    }
+                    if (u >= 1f)
+                    {
+                        Y = EnterHomeY;
+                        Mode = Mode.Stand;
+                        ModeT = 0f;
+                        Completed++;
+                        IdleTimer = 1.5f;
+                    }
+                    break;
+                }
                 case Mode.Panic:
                     X += Facing * 520f * (Hc / 190f) * dt;
                     WalkPhase += dt * 21f;
@@ -898,6 +953,77 @@ namespace StickmanSaver
                     p.Dizzy = 1f - e;
                     p.SquashY = 1f + 0.035f * Sin(u * 6.2831853f);
                     p.Bob = Sin(u * 3.14159265f) * 0.02f;
+                    break;
+                }
+                case Mode.Emerge:
+                {
+                    u = Clamp01(EnterT / Math.Max(0.01f, EnterDur));
+                    float rise = Smooth((u - 0.08f) / 0.52f);
+                    e = 1f - rise;
+                    p.Crouch = 0.34f * e + 0.04f;
+                    p.Lean = 6f * e;
+                    p.Bob = 0.03f * e;
+                    p.SquashX = 1f + 0.08f * e;
+                    p.SquashY = 1f - 0.06f * e;
+                    p.ArmLX = -0.17f - 0.10f * e; p.ArmLY = 0.19f - 0.34f * e;
+                    p.ArmRX = 0.17f + 0.10f * e; p.ArmRY = 0.19f - 0.34f * e;
+                    p.HeadRot = Sin(t * 5.5f) * 4f * e;
+                    p.HairSway = Sin(t * 6.5f) * 0.7f;
+                    if (u >= 0.58f && u < 0.86f)
+                    {
+                        float k = (u - 0.58f) / 0.28f;
+                        float s = Sin(k * 3.14159265f);
+                        p.JumpY = 0.12f * Hc * s;
+                        p.HeadRot += -8f * s;
+                        p.SquashY = 1f + 0.08f * s;
+                        p.SquashX = 1f - 0.04f * s;
+                        p.ArmLX = -0.17f - 0.11f * s; p.ArmLY = 0.19f - 0.32f * s;
+                        p.ArmRX = 0.17f + 0.11f * s; p.ArmRY = 0.19f - 0.32f * s;
+                    }
+                    else if (u >= 0.86f)
+                    {
+                        e = (u - 0.86f) / 0.14f;
+                        p.Crouch = 0.08f * (1f - e);
+                        p.SquashY = 1f - 0.05f * Sin(Clamp01(e) * 3.14159265f);
+                    }
+                    break;
+                }
+                case Mode.DropIn:
+                {
+                    u = Clamp01(EnterT / Math.Max(0.01f, EnterDur));
+                    if (u < 0.68f)
+                    {
+                        float k = u / 0.68f;
+                        p.Lean = -3f + 5f * k;
+                        p.Crouch = 0.05f;
+                        p.SquashY = 1f + 0.14f * k;
+                        p.SquashX = 1f - 0.06f * k;
+                        p.ArmLX = -0.18f - 0.05f * k; p.ArmLY = 0.19f - 0.55f * k;
+                        p.ArmRX = 0.18f + 0.05f * k; p.ArmRY = 0.19f - 0.55f * k;
+                        p.FootLX = -0.065f; p.FootRX = 0.065f;
+                        p.FootLY = 0.04f * k; p.FootRY = 0.06f * k;
+                        p.HeadRot = -4f * k;
+                        p.HairSway = -0.9f * k;
+                    }
+                    else if (u < 0.80f)
+                    {
+                        e = (u - 0.68f) / 0.12f;
+                        p.Crouch = 0.36f * e;
+                        p.SquashY = 1f - 0.26f * e;
+                        p.SquashX = 1f + 0.16f * e;
+                        p.ArmLX = -0.23f; p.ArmLY = -0.30f + 0.20f * e;
+                        p.ArmRX = 0.23f; p.ArmRY = -0.30f + 0.20f * e;
+                        p.HeadRot = 5f * e;
+                        p.Bob = -0.015f * e;
+                    }
+                    else
+                    {
+                        e = Smooth((u - 0.80f) / 0.20f);
+                        p.Crouch = 0.36f * (1f - e);
+                        p.SquashY = Lerp(0.74f, 1f, e);
+                        p.SquashX = Lerp(1.16f, 1f, e);
+                        p.Bob = Sin(e * 3.14159265f) * 0.01f;
+                    }
                     break;
                 }
                 case Mode.Panic:

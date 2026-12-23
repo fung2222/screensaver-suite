@@ -13,7 +13,7 @@ if (-not (Test-Path -LiteralPath $install)) {
     $keep = @()
     $names = @()
     # 安裝清單（同 install.ps1 複製嘅一致）
-    $patterns = @("*.scr", "*.saver.xml", "*preview*.png", "*thumb.png", "stickman-expressions.png", "stickman-storyboard.png",
+    $patterns = @("*.scr", "*.saver.xml", "*preview*.png", "*thumb.png", "stickman-expressions.png", "stickman-storyboard.png", "stickman-entrances.png", "stickman-error.log", "stickman-trace.log",
         "螢幕保護程式.exe", "README.md", "NEXT-STEPS.md", "handoff-report.md", "uninstall.ps1")
     foreach ($p in $patterns) {
         foreach ($f in (Get-ChildItem -LiteralPath $install -Filter $p -File -ErrorAction SilentlyContinue)) { $names += $f.Name }
