@@ -1,9 +1,14 @@
+param(
+    [string]$InstallDir = "",
+    [switch]$NoShortcut
+)
 $ErrorActionPreference = "Stop"
 
 # 可攜版（GitHub）：以呢個 script 所在資料夾為來源，安裝到 %USERPROFILE%\Screensavers
+# 進階：-InstallDir <path> 可裝去自訂目錄；-NoShortcut 唔改桌面捷徑（測試用）。
 $suite = $PSScriptRoot
 if (-not $suite) { $suite = (Get-Location).Path }
-$install = Join-Path $env:USERPROFILE "Screensavers"
+if ($InstallDir -and $InstallDir.Trim().Length -gt 0) { $install = $InstallDir } else { $install = Join-Path $env:USERPROFILE "Screensavers" }
 $fx = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
 $csc = Join-Path $fx "csc.exe"
 $wpf = Join-Path $fx "WPF"
@@ -67,16 +72,19 @@ foreach ($name in $payload) {
 }
 "copied $($payload.Count) files to $install"
 
-$wshell = New-Object -ComObject WScript.Shell
-$desktop = [Environment]::GetFolderPath("Desktop")
-$lnk = Join-Path $desktop "螢幕保護程式.lnk"
-$sc = $wshell.CreateShortcut($lnk)
-$sc.TargetPath = Join-Path $install "螢幕保護程式.exe"
-$sc.WorkingDirectory = $install
-$sc.IconLocation = (Join-Path $install "螢幕保護程式.exe") + ",0"
-$sc.Description = "螢幕保護程式藝廊：火柴人、煤炭屎鬼、星球大戰 3D、幾何水彩"
-$sc.Save()
+$lnk = ""
+if (-not $NoShortcut) {
+    $wshell = New-Object -ComObject WScript.Shell
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    $lnk = Join-Path $desktop "螢幕保護程式.lnk"
+    $sc = $wshell.CreateShortcut($lnk)
+    $sc.TargetPath = Join-Path $install "螢幕保護程式.exe"
+    $sc.WorkingDirectory = $install
+    $sc.IconLocation = (Join-Path $install "螢幕保護程式.exe") + ",0"
+    $sc.Description = "螢幕保護程式藝廊：火柴人、煤炭屎鬼、星球大戰 3D、幾何水彩"
+    $sc.Save()
+}
 
 "--- installed ---"
 Get-ChildItem $install | Sort-Object Name | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize | Out-String
-"shortcut exists: $(Test-Path $lnk)"
+if ($lnk) { "shortcut exists: $(Test-Path $lnk)" } else { "shortcut skipped (-NoShortcut)" }
