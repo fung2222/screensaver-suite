@@ -31,6 +31,12 @@ $p = [Diagnostics.Process]::Start($psi); $p.WaitForExit(); $p.ExitCode
 （`Launcher.cs` 內部就係咁樣開 `/p`；`install.ps1` 唔會幫你測 /shot。）
 備註：`/shot` 用目前 settings.xml 嘅設定（watercolor 亦可 `/shot out.png palette seed background time`）。想用預設請先清空 `%LOCALAPPDATA%\ScreensaverSuite\settings.xml` 或按「還原本主題預設」。
 
+## 本輪動畫修改（2026-12-23，待 Windows 編譯／驗收）
+- 火柴人：低頻率回頭假動作＋反方向短衝；檢查轉身時腳步、邊界、合作抬畫面狀態。
+- 煤炭屎鬼：預設速度 1.05x；檢查跳躍落地、轉向、群體碰撞及覆蓋上限。
+- 星球大戰：僚機交錯跟隊＋接近敵人時解除隊形；測 6／18／24 機、兩隊對稱性、重生後隊形及目標切換。
+- 幾何水彩：新增三條流動顏料曲線；檢查不同 palette／背景、低品質及長時間循環，確認唔遮蓋主構圖，量度 CPU／FPS 成本。
+
 ## 高優先 TODO（未完成）
 1. **長時間穩定性**：未完整做 4 主題各 ≥3 分鐘全螢幕 + 10 分鐘穩定性（只煤炭完成 181s；其餘被使用者滑鼠干擾中斷）。建議搵一部唔用嘅機／VM／第二個 Windows desktop 自動跑，記錄 peak RAM、CPU、crash、exit latency、GDI/USER handle。
 2. **fps／frame time**：未有可信 measurement。星球大戰 `/bench w h frames` 只量到 `Scene.Step()` CPU 更新（~0.1ms/step），唔係 composited GPU fps。量度：由 `CompositionTarget.Rendering` 或 WPF render frame counter 記錄每 frame interval（1440×860 同 1920×1080 都要），亦要量水彩 quality 三檔（慳電／平衡／高）。唔好虛報。
