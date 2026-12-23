@@ -264,7 +264,7 @@ namespace CoalSoot
         public int Count = 26;
         public int Cute = 75;
         public int Fuzzy = 80;
-        public double Speed = 0.85;
+        public double Speed = 1.05;
         public int Eat = 35;
         public int Mischief = 40;
         public int SizeVariation = 80;
@@ -281,7 +281,7 @@ namespace CoalSoot
             p.Count = SaverSuite.SuiteSettings.GetInt(v, "count", 26, 8, 60);
             p.Cute = SaverSuite.SuiteSettings.GetInt(v, "cute", 75, 0, 100);
             p.Fuzzy = SaverSuite.SuiteSettings.GetInt(v, "fuzzy", 80, 0, 100);
-            p.Speed = SaverSuite.SuiteSettings.GetDouble(v, "speed", 0.85, 0.4, 1.4);
+            p.Speed = SaverSuite.SuiteSettings.GetDouble(v, "speed", 1.05, 0.4, 1.4;
             p.Eat = SaverSuite.SuiteSettings.GetInt(v, "eat", 35, 0, 100);
             p.Mischief = SaverSuite.SuiteSettings.GetInt(v, "mischief", 40, 0, 100);
             p.SizeVariation = SaverSuite.SuiteSettings.GetInt(v, "sizeVariation", 80, 0, 100);
