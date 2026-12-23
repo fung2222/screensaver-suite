@@ -333,6 +333,31 @@ namespace StarWars
                 Vector3D inward = ArenaCenter - s.Pos;
                 if (inward.LengthSquared > 1e-6) { inward.Normalize(); desired += inward * ((e - 0.70) * 5.0); }
             }
+            // Wingmen loosely escort the nearest lower-index friendly ship.
+            // They hold a staggered trail while approaching, then break formation near the target.
+            if (s.State == 0 && tgt != null && dist > 26.0)
+            {
+                Ship leader = null;
+                double leaderDist = 1e18;
+                for (int wi = 0; wi < Ships.Count; wi++)
+                {
+                    Ship candidate = Ships[wi];
+                    if (!candidate.Alive || candidate.Team != s.Team || candidate.Index >= s.Index) continue;
+                    double ld = (candidate.Pos - s.Pos).LengthSquared;
+                    if (ld < leaderDist) { leaderDist = ld; leader = candidate; }
+                }
+                if (leader != null && leaderDist < 3600.0)
+                {
+                    Vector3D wingRight = Vector3D.CrossProduct(leader.Fwd, WorldUp);
+                    if (wingRight.LengthSquared < 1e-6) wingRight = new Vector3D(0, 0, 1);
+                    wingRight.Normalize();
+                    double slot = ((s.Index % 3) - 1) * 8.5;
+                    Vector3D slotPoint = leader.Pos - leader.Fwd * 15.0 + wingRight * slot;
+                    Vector3D formation = slotPoint - s.Pos;
+                    desired += formation * 0.16;
+                }
+            }
+
             if (desired.LengthSquared < 1e-8) desired = s.Fwd;
             desired.Normalize();
             // keep dogfights readable: cap the climb/dive component
@@ -422,7 +447,7 @@ namespace StarWars
                 if (!o.Alive || o.Team == s.Team || j == s.Index) continue;
                 double dist = (o.Pos - s.Pos).Length;
                 double score = dist;
-                score += attackers[j] * 44.0;
+                score += attackers[j] * 22.0;
                 score += Pref[s.Type][o.Type];
                 if (o.Invuln > 0.5) score += 90.0;
                 if (j == s.Target) score -= 16.0;
