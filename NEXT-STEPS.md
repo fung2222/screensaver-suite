@@ -1,0 +1,64 @@
+# NEXT-STEPS — 交畀下一位開發者／ChatGPT 嘅接手清單
+
+呢個 repo 係「螢幕保護程式套件」v2（2026-12-23）。細節見 `README.md`、`handoff-report.md`。
+全部改動前請先讀 `README.md`、`install.ps1`、`SuiteSettings.cs` 同四個 `*.saver.xml`。
+
+## 現況（已做）
+- K11 MUSEA 風格控制台（`Launcher.cs`）：manifest 驅動主題列表（縮圖＋簡介）、16:9 `/p` **真正嵌入**即時預覽、基本／進階 slider、下拉、seed「換一個構圖」、等候分鐘、立即全螢幕、套用為預設 saver、還原本主題預設、Windows 設定入口。
+- 共用設定 `SuiteSettings.cs` → `%LOCALAPPDATA%\ScreensaverSuite\settings.xml`（schemaVersion=1、clamp、missing=default、壞檔→`.bak` 回預設、per-theme 獨立）。
+- 四主題：`火柴人`、`煤炭屎鬼`、`星球大戰`（WPF Viewport3D 真 3D）、`幾何水彩`（新）。各有 manifest + `/s /c /p /shot`。
+- 已測：編譯 0 error、/shot（1440×860）、/shot 失敗 exit 1、滑鼠／鍵盤退出 1.0–1.2s、主題切換 /p、關閉控制台無殘留、SettingsCheck（save/load/clamp/corrupt/reset/independent）、參數改動 → /shot 圖像有變、煤炭全螢幕 181s（CPU 8.2%、RAM 77MB）。
+- 限制／未測：見下面 TODO。
+
+## 建置（Windows 11，唔使管理員、無 NuGet）
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+- 需要 Windows 內建 `.NET Framework 4` 的 `csc.exe`（`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`）。
+- `install.ps1` 以 `$PSScriptRoot` 為來源，裝到 `%USERPROFILE%\Screensavers`，並建立桌面「螢幕保護程式」捷徑。
+- 選用：`StarWars2D.cs.bak` 係舊 2D 版本備份，唔會編譯。
+- 編譯器係 C# 5：**唔可以用** 字串插值 `$""`、`?.`、expression-bodied、`nameof`、`out var`、tuple、`MathF`、`Math.Clamp`。
+
+## ⚠️ 測試 /shot 同 /p 嘅重要陷阱
+Windows 對 `.scr` 嘅 shell 動詞係 `"%1" /S`。用 Explorer 雙擊、PowerShell 5 `Start-Process` 開 `.scr` 會自動加 `/S`，會**強制全螢幕**，你傳嘅 `/shot ...` 只會變成多餘參數（唔會出 PNG）。
+要測 `/shot`／`/p`，用 `UseShellExecute=false` 直接 CreateProcess：
+```powershell
+$psi = [Diagnostics.ProcessStartInfo]::new()
+$psi.FileName = "$env:USERPROFILE\Screensavers\幾何水彩.scr"; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+$psi.Arguments = '/shot "C:\temp\wc.png"'
+$p = [Diagnostics.Process]::Start($psi); $p.WaitForExit(); $p.ExitCode
+```
+（`Launcher.cs` 內部就係咁樣開 `/p`；`install.ps1` 唔會幫你測 /shot。）
+備註：`/shot` 用目前 settings.xml 嘅設定（watercolor 亦可 `/shot out.png palette seed background time`）。想用預設請先清空 `%LOCALAPPDATA%\ScreensaverSuite\settings.xml` 或按「還原本主題預設」。
+
+## 高優先 TODO（未完成）
+1. **長時間穩定性**：未完整做 4 主題各 ≥3 分鐘全螢幕 + 10 分鐘穩定性（只煤炭完成 181s；其餘被使用者滑鼠干擾中斷）。建議搵一部唔用嘅機／VM／第二個 Windows desktop 自動跑，記錄 peak RAM、CPU、crash、exit latency、GDI/USER handle。
+2. **fps／frame time**：未有可信 measurement。星球大戰 `/bench w h frames` 只量到 `Scene.Step()` CPU 更新（~0.1ms/step），唔係 composited GPU fps。量度：由 `CompositionTarget.Rendering` 或 WPF render frame counter 記錄每 frame interval（1440×860 同 1920×1080 都要），亦要量水彩 quality 三檔（慳電／平衡／高）。唔好虛報。
+3. **DPI／多螢幕**：125%／150% DPI 同多顯示器（延伸、唔同解像度、負座標）未實機測。控制台用 `DeviceDpi/96` 手動 scale＋min 1040×680，請喺 125%/150% 檢查 slider overlapping、字 truncation、預覽 16:9 尺寸；`/s` 用 `SystemInformation.VirtualScreen`，要確認 WPF 3D 喺跨屏尺寸正確。
+4. **UI 自動化**：slider 拖動→250–350ms debounce→重啟 /p、基本／進階切換、還原預設、套用為預設 saver（registry + SystemParametersInfo + Windows timeout 分鐘）、換一個構圖、立即全螢幕、Windows 設定入口——未逐個 UI 自動化測。SettingsCheck 已 cover 設定核心；Win32 LB message 已 cover 主題切換。
+5. **/c**：四個 saver 嘅說明 MessageBox 未逐個截圖／關窗測。
+6. 代碼清理：`Launcher.cs` 有 CS0649（`ParamRow.Updating` 從未設 true）；`Watercolor.cs` 有 3 個 unused field 警告。
+
+## 中優先 / 可打磨
+- 星戰 3D：已達真 3D＋無 shake、可運行、AI 追／脫離／重戰；可再調 metallic roughness、行星邊光、explosion 層次、bloom 克制、命中護盾局部弧；確認 `ships` 6–24、火焰/爆炸上限、24 機時 30fps。
+- 水彩：確認 60–120s 循環無縫、長時間顏料累積唔會變濁；seed 重現；`strength` 只影響不透明度／圖層存在感（唔好綁 speed/colour/density）；quality 三檔 fps。
+- 火柴人：`gait` 0–100 要明顯分到（0 機械、100 完整重心）；`damageCap` 硬上限 15%；合作抬走同洞唔重疊。
+- 煤炭：`cute`／`fuzzy`／`coverCap` 效果；大隻慢、細隻快；逃走 expression 只短暫；全局覆蓋硬上限。
+- 主題 manifest schema 可加 version/back-compat 測試（舊 settings、未知 parameter 被忽略）。
+- `/shot` 時可否加 `--defaults` 選項？依家靠刪 settings.xml；可考慮加 `/shot <png> defaults` 或 docs 講清楚。
+
+## 唔可以破壞嘅 constraint
+- C# 5 + .NET Framework 4.x + 內建 csc；WPF 只用 framework assemblies（PresentationCore/PresentationFramework/WindowsBase/WindowsFormsIntegration/System.Xaml）；無 NuGet／SDK／網絡／管理員；除 Launcher 寫 Windows saver 設定（HKCU）外，唔寫 registry。
+- Four `.scr`：無參數/`/s` 全螢幕、`/c` 說明、`/p [hwnd]` 容器預覽（唔受控制台滑鼠／鍵盤影響、parent 關閉自動退）、`/shot <png>` 離線 PNG。
+- `/s`：滑鼠 >6px／click／任何鍵 → 0.7–1.3 秒自然退（星戰 hyperspace，其他 panic/fade）；`/p` 永不因控制台操作退出；切換／關控制台要清理子程序。
+- 保留 damage/coverage 硬上限；唔好黑晒個 screen；`/shot` 不得用真實桌面截圖；預覽圖亦不能含真實桌面。
+- 星戰：真 3D、無 screen shake、爆炸唔係大片白、laser 幼短、鏡頭慢漂移。
+- 設定 schema：未知參數忽略、missing=default、超界 clamp、壞檔 `.bak` 回預設、per-theme 獨立。
+- README／manifest／縮圖／預覽／install.ps1 要跟改動更新。
+
+## 有用檔案
+- `handoff-report.md`：審視清單、改動、實測數字、限制。
+- `README.md`：功能、CLI、全部參數、建置、測試。
+- `launcher-window.png`、`*-preview*.png`、`*-thumb.png`、`coal-moods.png`。
+- `install.ps1`（可攜）、`SuiteSettings.cs`、4 個 `*.saver.xml`。
+- 原始開發機路徑：`C:\Users\fung2\Documents\deepseek-harness\default-workspace\screensaver-suite` → 已改為 repo root；zip 備份曾於桌面。

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SaverManifest>
+  <id>starwars</id>
+  <name>星球大戰</name>
+  <file>星球大戰.scr</file>
+  <order>3</order>
+  <version>3.0</version>
+  <description>真正 3D 太空戰場：藍白與紅兩支艦隊，三種機種自動纏鬥、護盾、爆炸、重生。</description>
+  <thumbnail>starwars-thumb.png</thumbnail>
+  <preview>starwars-preview.png</preview>
+  <parameters>
+    <parameter id="ships" type="integer" label="戰機數量" group="基本" min="6" max="24" step="2" default="18"/>
+    <parameter id="pace" type="double" label="戰鬥節奏" group="基本" min="0.4" max="1.4" step="0.05" default="0.75" unit="x"/>
+    <parameter id="fire" type="integer" label="開火強度" group="基本" min="0" max="100" step="1" default="45" unit="%"/>
+    <parameter id="cameraDrift" type="integer" label="鏡頭漂移" group="基本" min="0" max="100" step="1" default="30" unit="%"/>
+    <parameter id="starDensity" type="integer" label="星空密度" group="基本" min="0" max="100" step="1" default="35" unit="%"/>
+    <parameter id="engineGlow" type="integer" label="引擎光效" group="進階" min="0" max="100" step="1" default="55" unit="%"/>
+    <parameter id="explosion" type="integer" label="爆炸強度" group="進階" min="0" max="100" step="1" default="45" unit="%"/>
+    <parameter id="nebula" type="integer" label="星雲濃度" group="進階" min="0" max="100" step="1" default="30" unit="%"/>
+    <parameter id="depth" type="integer" label="景深／遠近層次" group="進階" min="0" max="100" step="1" default="60" unit="%"/>
+    <parameter id="bloom" type="integer" label="Bloom" group="進階" min="0" max="100" step="1" default="30" unit="%"/>
+  </parameters>
+</SaverManifest>

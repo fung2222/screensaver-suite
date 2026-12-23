@@ -1,0 +1,18 @@
+# 本機測試痕跡 / 錯誤 log（唔好 commit）
+*-trace.log
+*-error.log
+*-error.log.*
+launcher-test.exe
+_chk-*.exe
+_t.png
+
+# 執行時設定（machine-specific）
+settings.xml
+settings.xml.bak
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.vs/
+.idea/
+*.user

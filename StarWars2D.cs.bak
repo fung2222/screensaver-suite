@@ -1,0 +1,4179 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace StarWars
+{
+    static class Program
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            try { SetProcessDPIAware(); } catch { }
+
+            string raw = args.Length > 0 ? args[0].Trim() : "/s";
+            string cmd = raw.TrimStart('/', '-').ToLowerInvariant();
+            string arg1 = args.Length > 1 ? args[1] : null;
+
+            if (cmd.StartsWith("c")) { ShowConfig(); return; }
+            if (cmd.StartsWith("p")) { LaunchPreview(raw, arg1); return; }
+            if (cmd.StartsWith("shot"))
+            {
+                string path = string.IsNullOrEmpty(arg1) ? "starwars-preview.png" : arg1;
+                float secs = -1f;
+                if (args.Length > 2)
+                {
+                    float tmp;
+                    if (float.TryParse(args[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out tmp)) secs = tmp;
+                }
+                RenderShot(path, secs);
+                return;
+            }
+            if (cmd.StartsWith("warp"))
+            {
+                string path = string.IsNullOrEmpty(arg1) ? "starwars-warp.png" : arg1;
+                float secs = 0.42f;
+                if (args.Length > 2)
+                {
+                    float tmp;
+                    if (float.TryParse(args[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out tmp) && tmp > 0f) secs = tmp;
+                }
+                RenderWarp(path, secs);
+                return;
+            }
+            if (cmd.StartsWith("art"))
+            {
+                string path = string.IsNullOrEmpty(arg1) ? "starwars-art.png" : arg1;
+                RenderArt(path);
+                return;
+            }
+            if (cmd.StartsWith("sim")) { RunSim(); return; }
+            if (cmd.StartsWith("bench")) { RunBench(args); return; }
+
+            RunForm(IntPtr.Zero);
+        }
+
+        private static void ShowConfig()
+        {
+            MessageBox.Show(
+                "星球大戰：AI 對決\n\n" +
+                "深空入面，藍白同紅兩隊戰機自動開戰：\n" +
+                "每隊 9 架：4 架輕型攔截機、3 架中型戰機、2 架重型護衛機，\n" +
+                "各有唔同外形、武器同打法：輕機高速繞圈快射、中機雙管纏鬥、重機慢速推進用重炮。\n" +
+                "揀最近嘅敵人追住嚟打、命中扣血、爆炸、重生，打過不停。\n" +
+                "背景有閃爍星野、星雲同氣態行星。\n" +
+                "一動滑鼠、按任何鍵或者點一下，全部戰機就會加速向外衝，拉出 hyperspace 光束，約一秒後離開。\n\n" +
+                "設定方法：\n" +
+                "Windows 設定 → 個人化 → 鎖定畫面 → 螢幕保護裝置\n" +
+                "揀「星球大戰：AI 對決」，再設定等候時間（例如 5 分鐘）。",
+                "星球大戰：AI 對決", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private static void LaunchPreview(string raw, string arg1)
+        {
+            long h = 0;
+            if (!string.IsNullOrEmpty(arg1))
+            {
+                long.TryParse(arg1, out h);
+            }
+            if (h == 0)
+            {
+                int idx = raw.IndexOf(':');
+                if (idx >= 0) long.TryParse(raw.Substring(idx + 1), out h);
+            }
+            RunForm(h == 0 ? IntPtr.Zero : new IntPtr(h));
+        }
+
+        private static void RunForm(IntPtr previewHwnd)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
+            {
+                LogError(e.Exception);
+            };
+            try
+            {
+                Application.Run(new ScreensaverForm(previewHwnd));
+            }
+            catch (Exception ex)
+            {
+                LogError(ex);
+            }
+        }
+
+        internal static void Trace(string msg)
+        {
+            if (Environment.GetEnvironmentVariable("STARWARS_TRACE") == null) return;
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "starwars-trace.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + "\r\n");
+            }
+            catch { }
+        }
+
+        internal static void LogError(Exception ex)
+        {
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+                System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "starwars-error.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + ex + "\r\n");
+            }
+            catch { }
+        }
+
+        // ---- offline / diagnostic entry points --------------------------------
+
+        private static void SaveScene(Scene scene, string path)
+        {
+            using (Bitmap frame = new Bitmap(scene.W, scene.H, PixelFormat.Format32bppPArgb))
+            {
+                using (Graphics g = Graphics.FromImage(frame))
+                {
+                    g.Clear(Color.Black);
+                    scene.Draw(g);
+                }
+                frame.Save(path, ImageFormat.Png);
+            }
+        }
+
+        private static void RenderShot(string path, float seconds)
+        {
+            int w = 1440, h = 860;
+            float t = seconds;
+            // Hand-picked cinematic frame from the deterministic offline run (slow
+            // pacing cut): all three classes on both sides, heavy shells from both
+            // heavies in flight, a fresh kill and 9/9 ships alive.
+            // Pass an explicit time (/shot out.png 12.5) to grab any other moment.
+            if (t <= 0f) t = 27.0f;
+            Scene scene = new Scene(w, h, 20261216);
+            try
+            {
+                scene.Advance(t);
+                SaveScene(scene, path);
+                Console.WriteLine(string.Format("shot saved: {0}  t={1:0.00}s  alive={2}/{3}  bolts={4}  particles={5}",
+                    path, t, scene.AliveBlue, scene.AliveRed, scene.Bolts.Count, scene.Particles.Count));
+            }
+            finally
+            {
+                scene.Dispose();
+            }
+        }
+
+        private static void RenderWarp(string path, float seconds)
+        {
+            int w = 1440, h = 860;
+            Scene scene = new Scene(w, h, 20261216);
+            try
+            {
+                scene.Advance(9.5f);
+                scene.BeginHyperspace();
+                scene.Advance(seconds);
+                SaveScene(scene, path);
+                Console.WriteLine(string.Format("warp saved: {0}  after={1:0.00}s", path, seconds));
+            }
+            finally
+            {
+                scene.Dispose();
+            }
+        }
+
+        private static void RenderArt(string path)
+        {
+            int w = 1200, h = 840;
+            Art.Warmup();
+            ArtPack big = new ArtPack(2.6f);
+            ArtPack normal = new ArtPack(1.0f);
+            try
+            {
+                using (Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        using (LinearGradientBrush bg = new LinearGradientBrush(new Rectangle(0, 0, w, h), Color.FromArgb(255, 3, 5, 14), Color.FromArgb(255, 9, 12, 30), 90f))
+                        {
+                            g.FillRectangle(bg, 0, 0, w, h);
+                        }
+                        // blue row: interceptor, fighter, heavy
+                        float[] bx = { 190f, 480f, 850f };
+                        float[] ry = { 180f, 470f };
+                        float[] bAng = { -14f, -9f, -6f };
+                        float[] rAng = { 13f, 8f, 6f };
+                        for (int c = 0; c < ShipType.Count; c++)
+                        {
+                            int sz = big.ShipSizes[c];
+                            g.DrawImage(big.Ship(0, c, bAng[c] * (float)Math.PI / 180f), (int)(bx[c] - sz / 2), (int)(ry[0] - sz / 2));
+                            g.DrawImage(big.Ship(1, c, rAng[c] * (float)Math.PI / 180f), (int)(bx[c] - sz / 2), (int)(ry[1] - sz / 2));
+                        }
+                        // actual in-game sizes (9 per side: 4 light / 3 fighter / 2 heavy)
+                        int[] roster = { ShipType.Light, ShipType.Light, ShipType.Light, ShipType.Light, ShipType.Fighter, ShipType.Fighter, ShipType.Fighter, ShipType.Heavy, ShipType.Heavy };
+                        int x0 = 250;
+                        for (int i = 0; i < roster.Length; i++)
+                        {
+                            int c = roster[i];
+                            int sz = normal.ShipSizes[c];
+                            g.DrawImage(normal.Ship(0, c, -6f * (float)Math.PI / 180f), x0, 660 - sz / 2);
+                            x0 += sz + 10;
+                        }
+                        x0 = 250;
+                        for (int i = 0; i < roster.Length; i++)
+                        {
+                            int c = roster[i];
+                            int sz = normal.ShipSizes[c];
+                            g.DrawImage(normal.Ship(1, c, 6f * (float)Math.PI / 180f), x0, 770 - sz / 2);
+                            x0 += sz + 10;
+                        }
+                    }
+                    bmp.Save(path, ImageFormat.Png);
+                }
+            }
+            finally
+            {
+                big.Dispose();
+                normal.Dispose();
+            }
+            Console.WriteLine("art saved: " + path);
+        }
+
+        private static void RunSim()
+        {
+            Scene scene = new Scene(1440, 860, 20261216);
+            try
+            {
+                for (int sec = 1; sec <= 24; sec++)
+                {
+                    scene.Advance(1f);
+                    int[] cb = new int[ShipType.Count];
+                    int[] cr = new int[ShipType.Count];
+                    for (int i = 0; i < scene.Ships.Count; i++)
+                    {
+                        Ship sh = scene.Ships[i];
+                        if (!sh.Alive) continue;
+                        if (sh.Team == 0) cb[sh.Type]++; else cr[sh.Type]++;
+                    }
+                    Console.WriteLine(string.Format("t={0,2}s B[L{1} F{2} H{3}] R[L{4} F{5} H{6}] bolts={7,2} parts={8,3} rings={9,2} shots={10}/{11} hits={12}/{13} dmg={14:0}/{15:0} lost={16}/{17}",
+                        sec, cb[0], cb[1], cb[2], cr[0], cr[1], cr[2], scene.Bolts.Count, scene.Particles.Count, scene.Rings.Count,
+                        scene.BlueShots, scene.RedShots, scene.BlueHits, scene.RedHits,
+                        scene.BlueDamage, scene.RedDamage, scene.BlueLost, scene.RedLost));
+                }
+            }
+            finally
+            {
+                scene.Dispose();
+            }
+        }
+
+        private static void RunBench(string[] args)
+        {
+            int w = 1440, h = 860;
+            if (args.Length > 2)
+            {
+                int tw, th;
+                if (int.TryParse(args[1], out tw) && int.TryParse(args[2], out th) && tw >= 320 && th >= 240)
+                {
+                    w = tw;
+                    h = th;
+                }
+            }
+            Scene scene = new Scene(w, h, 20261216);
+            try
+            {
+                scene.Advance(6f);
+                using (Bitmap frame = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(frame)) g.Clear(Color.Black);
+                    Stopwatch sw = new Stopwatch();
+                    double upd = 0, drw = 0;
+                    int frames = 60;
+                    for (int i = 0; i < frames; i++)
+                    {
+                        sw.Restart();
+                        scene.Update(1f / 30f);
+                        upd += sw.Elapsed.TotalMilliseconds;
+                        sw.Restart();
+                        using (Graphics g = Graphics.FromImage(frame)) scene.Draw(g);
+                        drw += sw.Elapsed.TotalMilliseconds;
+                    }
+                    double total = (upd + drw) / frames;
+                    Console.WriteLine(string.Format("bench {5}x{6} ({0} frames): update {1:0.00} ms, draw {2:0.00} ms, total {3:0.00} ms/frame (~{4:0} fps ceiling)",
+                        frames, upd / frames, drw / frames, total, total > 0.01 ? 1000.0 / total : 0, w, h));
+                }
+            }
+            finally
+            {
+                scene.Dispose();
+            }
+        }
+    }
+
+    // The three starfighter classes each faction fields.
+    static class ShipType
+    {
+        public const int Light = 0;    // interceptor: tiny, fast, light armour, single rapid cannon
+        public const int Fighter = 1;  // line fighter: balanced, twin cannons
+        public const int Heavy = 2;    // heavy gunship: big, slow, thick armour, heavy cannon
+        public const int Count = 3;
+    }
+
+    // -------------------------------------------------------------------------
+    //  Art: pre-rendered glows, pens, sparkle and the two fighter sprites.
+    // -------------------------------------------------------------------------
+    static class Art
+    {
+        public const int White = 0;
+        public const int Yellow = 1;
+        public const int Orange = 2;
+        public const int Red = 3;
+        public const int Blue = 4;
+        public const int Cyan = 5;
+        public const int Magenta = 6;
+        public const int Steel = 7;
+        public const int ColorCount = 8;
+        public const int LevelCount = 8;
+
+        public static readonly float[] Levels = { 1.00f, 0.82f, 0.66f, 0.52f, 0.40f, 0.29f, 0.19f, 0.10f };
+
+        private static readonly Color[] GlowColors =
+        {
+            Color.FromArgb(255, 255, 255),
+            Color.FromArgb(255, 232, 150),
+            Color.FromArgb(255, 150, 65),
+            Color.FromArgb(255, 85, 50),
+            Color.FromArgb(95, 170, 255),
+            Color.FromArgb(140, 235, 255),
+            Color.FromArgb(210, 120, 255),
+            Color.FromArgb(170, 190, 220)
+        };
+
+        private static readonly Color[] PenColors =
+        {
+            Color.FromArgb(255, 255, 255),
+            Color.FromArgb(255, 240, 170),
+            Color.FromArgb(255, 150, 60),
+            Color.FromArgb(255, 80, 45),
+            Color.FromArgb(100, 175, 255),
+            Color.FromArgb(140, 235, 255),
+            Color.FromArgb(210, 120, 255),
+            Color.FromArgb(180, 200, 225)
+        };
+
+        // engine glow anchor points in sprite-local coordinates (nose is +X),
+        // indexed by ShipType (light, fighter, heavy)
+        private static readonly float[][] BlueEngineAnchors =
+        {
+            new float[] { -29.6f, 0f },
+            new float[] { -29.1f, -4.8f, -29.1f, 4.8f },
+            new float[] { -29.6f, -6.6f, -29.6f, 6.6f }
+        };
+
+        private static readonly float[][] RedEngineAnchors =
+        {
+            new float[] { -29.6f, 0f },
+            new float[] { -29.4f, -5.0f, -29.4f, 5.0f },
+            new float[] { -29.6f, -6.6f, -29.6f, 6.6f }
+        };
+
+        public static float[] EngineAnchors(int team, int cls)
+        {
+            if (cls < 0) cls = 0;
+            if (cls > 2) cls = 2;
+            return team == 0 ? BlueEngineAnchors[cls] : RedEngineAnchors[cls];
+        }
+
+        private static Bitmap[,] glows;
+        private static Bitmap[,] blooms;
+        private static Bitmap sparkle;
+        private static Pen[,] pens;
+        private static readonly object sync = new object();
+
+        // brightness levels baked into the combined star / engine glow sprites
+        public static readonly float[] GlowLevels = { 1.00f, 0.66f, 0.40f, 0.20f };
+
+        public static void Warmup()
+        {
+            EnsureGlow();
+            EnsurePens();
+        }
+
+        public static int LevelFor(float a)
+        {
+            if (a <= 0f) return LevelCount - 1;
+            if (a >= 1f) return 0;
+            int i = (int)((1f - a) * (LevelCount - 1) + 0.5f);
+            if (i < 0) i = 0;
+            if (i >= LevelCount) i = LevelCount - 1;
+            return i;
+        }
+
+        public static Bitmap Glow(int colorIdx, int level)
+        {
+            EnsureGlow();
+            if (colorIdx < 0) colorIdx = 0;
+            if (colorIdx >= ColorCount) colorIdx = ColorCount - 1;
+            if (level < 0) level = 0;
+            if (level >= LevelCount) level = LevelCount - 1;
+            return glows[colorIdx, level];
+        }
+
+        public static Bitmap Bloom(int colorIdx, int level)
+        {
+            EnsureGlow();
+            if (colorIdx < 0) colorIdx = 0;
+            if (colorIdx >= ColorCount) colorIdx = ColorCount - 1;
+            if (level < 0) level = 0;
+            if (level >= LevelCount) level = LevelCount - 1;
+            return blooms[colorIdx, level];
+        }
+
+        public static Bitmap Sparkle()
+        {
+            EnsureGlow();
+            return sparkle;
+        }
+
+        public static Pen Pen(int colorIdx, int level, float width)
+        {
+            EnsurePens();
+            if (colorIdx < 0) colorIdx = 0;
+            if (colorIdx >= ColorCount) colorIdx = ColorCount - 1;
+            if (level < 0) level = 0;
+            if (level >= LevelCount) level = LevelCount - 1;
+            Pen p = pens[colorIdx, level];
+            p.Width = width;
+            return p;
+        }
+
+        internal static Color GlowColor(int colorIdx)
+        {
+            if (colorIdx < 0) colorIdx = 0;
+            if (colorIdx >= ColorCount) colorIdx = ColorCount - 1;
+            return GlowColors[colorIdx];
+        }
+
+        private static void EnsureGlow()
+        {
+            if (glows != null) return;
+            lock (sync)
+            {
+                if (glows != null) return;
+                Bitmap[,] list = new Bitmap[ColorCount, LevelCount];
+                Bitmap[,] blist = new Bitmap[ColorCount, LevelCount];
+                for (int c = 0; c < ColorCount; c++)
+                {
+                    for (int l = 0; l < LevelCount; l++)
+                    {
+                        list[c, l] = MakeGlow(96, GlowColors[c], Levels[l]);
+                        blist[c, l] = MakeBloom(96, GlowColors[c], Levels[l]);
+                    }
+                }
+                sparkle = MakeSparkle(128);
+                blooms = blist;
+                glows = list;
+            }
+        }
+
+        private static void EnsurePens()
+        {
+            if (pens != null) return;
+            lock (sync)
+            {
+                if (pens != null) return;
+                Pen[,] list = new Pen[ColorCount, LevelCount];
+                for (int c = 0; c < ColorCount; c++)
+                {
+                    for (int l = 0; l < LevelCount; l++)
+                    {
+                        int a = (int)(Levels[l] * 255f + 0.5f);
+                        Pen p = new Pen(Color.FromArgb(a, PenColors[c].R, PenColors[c].G, PenColors[c].B), 1f);
+                        p.StartCap = LineCap.Round;
+                        p.EndCap = LineCap.Round;
+                        p.LineJoin = LineJoin.Round;
+                        list[c, l] = p;
+                    }
+                }
+                pens = list;
+            }
+        }
+
+        // A soft additive-looking radial glow. Premultiplied ARGB, whitened core.
+        private static Bitmap MakeGlow(int px, Color c, float level)
+        {
+            Bitmap bmp = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
+            BitmapData bd = bmp.LockBits(new Rectangle(0, 0, px, px), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                int stride = bd.Stride;
+                byte[] data = new byte[stride * px];
+                float half = px * 0.5f;
+                for (int y = 0; y < px; y++)
+                {
+                    float dy = (y + 0.5f - half) / half;
+                    int row = y * stride;
+                    for (int x = 0; x < px; x++)
+                    {
+                        float dx = (x + 0.5f - half) / half;
+                        float d2 = dx * dx + dy * dy;
+                        if (d2 >= 1f) continue;
+                        float f = (float)Math.Exp(-4.6f * d2) * (1f - d2);
+                        float a = f * level;
+                        if (a < 0.003f) continue;
+                        float m = 0.58f * f;
+                        float cr = c.R + (255f - c.R) * m;
+                        float cg = c.G + (255f - c.G) * m;
+                        float cb = c.B + (255f - c.B) * m;
+                        int i = row + x * 4;
+                        data[i] = (byte)(cb * a + 0.5f);
+                        data[i + 1] = (byte)(cg * a + 0.5f);
+                        data[i + 2] = (byte)(cr * a + 0.5f);
+                        data[i + 3] = (byte)(a * 255f + 0.5f);
+                    }
+                }
+                Marshal.Copy(data, 0, bd.Scan0, data.Length);
+            }
+            finally
+            {
+                bmp.UnlockBits(bd);
+            }
+            return bmp;
+        }
+
+        internal static Bitmap MakeSparkle(int px)
+        {
+            Bitmap bmp = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
+            BitmapData bd = bmp.LockBits(new Rectangle(0, 0, px, px), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                int stride = bd.Stride;
+                byte[] data = new byte[stride * px];
+                float half = px * 0.5f;
+                for (int y = 0; y < px; y++)
+                {
+                    float dy = (y + 0.5f - half) / half;
+                    int row = y * stride;
+                    for (int x = 0; x < px; x++)
+                    {
+                        float dx = (x + 0.5f - half) / half;
+                        float r2 = dx * dx + dy * dy;
+                        if (r2 >= 1f) continue;
+                        float core = (float)Math.Exp(-110f * r2);
+                        float halo = 0.26f * (float)Math.Exp(-7f * r2);
+                        float rayH = 0.90f * (float)Math.Exp(-(dy * dy) / 0.00050f) * (float)Math.Exp(-(dx * dx) / 0.13f);
+                        float rayV = 0.90f * (float)Math.Exp(-(dx * dx) / 0.00050f) * (float)Math.Exp(-(dy * dy) / 0.13f);
+                        float d1 = dx - dy;
+                        float d2 = dx + dy;
+                        float rayD = 0.36f * ((float)Math.Exp(-(d1 * d1) / 0.0014f) + (float)Math.Exp(-(d2 * d2) / 0.0014f)) * (float)Math.Exp(-r2 / 0.09f);
+                        float f = core + halo + rayH + rayV + rayD;
+                        if (f > 1f) f = 1f;
+                        if (f < 0.004f) continue;
+                        int i = row + x * 4;
+                        data[i] = (byte)(255f * f + 0.5f);
+                        data[i + 1] = (byte)(255f * f + 0.5f);
+                        data[i + 2] = (byte)(255f * f + 0.5f);
+                        data[i + 3] = (byte)(255f * f + 0.5f);
+                    }
+                }
+                Marshal.Copy(data, 0, bd.Scan0, data.Length);
+            }
+            finally
+            {
+                bmp.UnlockBits(bd);
+            }
+            return bmp;
+        }
+
+        // Combined halo + hot white core, pre-multiplied. Used for stars and engine glows.
+        internal static Bitmap MakeStarGlow(int px, Color c, float bright)
+        {
+            Bitmap bmp = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
+            BitmapData bd = bmp.LockBits(new Rectangle(0, 0, px, px), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                int stride = bd.Stride;
+                byte[] data = new byte[stride * px];
+                float half = px * 0.5f;
+                for (int y = 0; y < px; y++)
+                {
+                    float dy = (y + 0.5f - half) / half;
+                    int row = y * stride;
+                    for (int x = 0; x < px; x++)
+                    {
+                        float dx = (x + 0.5f - half) / half;
+                        float d2 = dx * dx + dy * dy;
+                        if (d2 >= 1f) continue;
+                        float halo = (float)Math.Exp(-4.2f * d2) * (1f - d2) * bright;
+                        float core = (float)Math.Exp(-34f * d2) * Math.Min(1f, bright * 1.35f);
+                        if (halo < 0.002f && core < 0.002f) continue;
+                        float aH = halo, aC = core;
+                        float A = 1f - (1f - aH) * (1f - aC);
+                        if (A <= 0.002f) continue;
+                        float pr = c.R * aH * (1f - aC) + 255f * aC;
+                        float pg = c.G * aH * (1f - aC) + 255f * aC;
+                        float pb = c.B * aH * (1f - aC) + 255f * aC;
+                        int i = row + x * 4;
+                        data[i] = (byte)(pb + 0.5f);
+                        data[i + 1] = (byte)(pg + 0.5f);
+                        data[i + 2] = (byte)(pr + 0.5f);
+                        data[i + 3] = (byte)(A * 255f + 0.5f);
+                    }
+                }
+                Marshal.Copy(data, 0, bd.Scan0, data.Length);
+            }
+            finally
+            {
+                bmp.UnlockBits(bd);
+            }
+            return bmp;
+        }
+
+        // Broad, soft fireball bloom: much flatter falloff than MakeGlow so an
+        // explosion reads as a real ball of light rather than a tiny hot dot.
+        private static Bitmap MakeBloom(int px, Color c, float level)
+        {
+            Bitmap bmp = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
+            BitmapData bd = bmp.LockBits(new Rectangle(0, 0, px, px), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                int stride = bd.Stride;
+                byte[] data = new byte[stride * px];
+                float half = px * 0.5f;
+                for (int y = 0; y < px; y++)
+                {
+                    float dy = (y + 0.5f - half) / half;
+                    int row = y * stride;
+                    for (int x = 0; x < px; x++)
+                    {
+                        float dx = (x + 0.5f - half) / half;
+                        float d2 = dx * dx + dy * dy;
+                        if (d2 >= 1f) continue;
+                        float g = 1f - d2;
+                        float f = g * g;
+                        float a = f * level;
+                        if (a < 0.004f) continue;
+                        float m = 0.64f * f;
+                        float cr = c.R + (255f - c.R) * m;
+                        float cg = c.G + (255f - c.G) * m;
+                        float cb = c.B + (255f - c.B) * m;
+                        int i = row + x * 4;
+                        data[i] = (byte)(cb * a + 0.5f);
+                        data[i + 1] = (byte)(cg * a + 0.5f);
+                        data[i + 2] = (byte)(cr * a + 0.5f);
+                        data[i + 3] = (byte)(a * 255f + 0.5f);
+                    }
+                }
+                Marshal.Copy(data, 0, bd.Scan0, data.Length);
+            }
+            finally
+            {
+                bmp.UnlockBits(bd);
+            }
+            return bmp;
+        }
+
+        // ---- ship vector art --------------------------------------------------
+
+        internal static void DrawShipBody(Graphics g, int team, int cls)
+        {
+            // soft team halo around the hull so it pops off the nebula
+            float hr = cls == 0 ? 29f : (cls == 2 ? 41f : 33f);
+            int ha = cls == 0 ? 54 : (cls == 2 ? 74 : 64);
+            using (GraphicsPath halo = new GraphicsPath())
+            {
+                halo.AddEllipse(-hr, -hr, hr * 2f, hr * 2f);
+                using (PathGradientBrush pg = new PathGradientBrush(halo))
+                {
+                    Color hc = team == 0 ? Color.FromArgb(ha, 96, 178, 255) : Color.FromArgb(ha, 255, 118, 72);
+                    pg.CenterColor = hc;
+                    pg.SurroundColors = new Color[] { Color.FromArgb(0, hc.R, hc.G, hc.B) };
+                    g.FillPath(pg, halo);
+                }
+            }
+            if (team == 0)
+            {
+                if (cls == 0) DrawBlueLight(g);
+                else if (cls == 2) DrawBlueHeavy(g);
+                else DrawBlueShip(g);
+            }
+            else
+            {
+                if (cls == 0) DrawRedLight(g);
+                else if (cls == 2) DrawRedHeavy(g);
+                else DrawRedShip(g);
+            }
+        }
+
+        private static PointF[] Poly(params float[] xy)
+        {
+            int n = xy.Length / 2;
+            PointF[] p = new PointF[n];
+            for (int i = 0; i < n; i++) p[i] = new PointF(xy[i * 2], xy[i * 2 + 1]);
+            return p;
+        }
+
+        private static PointF[] MirrorY(PointF[] pts)
+        {
+            PointF[] r = new PointF[pts.Length];
+            for (int i = 0; i < pts.Length; i++) r[i] = new PointF(pts[i].X, -pts[i].Y);
+            return r;
+        }
+
+        private static LinearGradientBrush Grad(float x1, float y1, float x2, float y2, Color[] cols, float[] pos)
+        {
+            LinearGradientBrush b = new LinearGradientBrush(new PointF(x1, y1), new PointF(x2, y2), cols[0], cols[cols.Length - 1]);
+            ColorBlend cb = new ColorBlend(cols.Length);
+            cb.Colors = cols;
+            cb.Positions = pos;
+            b.InterpolationColors = cb;
+            return b;
+        }
+
+        private static GraphicsPath RoundRect(float x, float y, float w, float h, float r)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = r * 2f;
+            p.AddArc(x, y, d, d, 180f, 90f);
+            p.AddArc(x + w - d, y, d, d, 270f, 90f);
+            p.AddArc(x + w - d, y + h - d, d, d, 0f, 90f);
+            p.AddArc(x, y + h - d, d, d, 90f, 90f);
+            p.CloseFigure();
+            return p;
+        }
+
+        private static void DrawCannon(Graphics g, float x0, float y0, float x1, float y1, bool red)
+        {
+            using (Pen casing = new Pen(red ? Color.FromArgb(255, 54, 22, 16) : Color.FromArgb(255, 20, 40, 66), 2.8f))
+            {
+                casing.StartCap = LineCap.Round;
+                casing.EndCap = LineCap.Round;
+                g.DrawLine(casing, x0, y0, x1, y1);
+            }
+            using (Pen bright = new Pen(red ? Color.FromArgb(255, 228, 184, 148) : Color.FromArgb(255, 164, 202, 236), 1.15f))
+            {
+                bright.StartCap = LineCap.Round;
+                bright.EndCap = LineCap.Round;
+                g.DrawLine(bright, x0, y0, x1, y1);
+            }
+            using (SolidBrush tip = new SolidBrush(red ? Color.FromArgb(255, 255, 238, 196) : Color.FromArgb(255, 214, 244, 255)))
+            {
+                g.FillEllipse(tip, x1 - 1.2f, y1 - 1.2f, 2.4f, 2.4f);
+            }
+        }
+
+        private static void DrawEngineHousing(Graphics g, float cx, float cy, bool blue, bool big)
+        {
+            float w = big ? 7.0f : 6.4f;
+            float h = big ? 5.4f : 5.0f;
+            float x = cx - w * 0.5f;
+            float y = cy - h * 0.5f;
+            using (GraphicsPath rp = RoundRect(x, y, w, h, 1.9f))
+            {
+                Color[] cols = blue
+                    ? new Color[] { Color.FromArgb(255, 152, 180, 216), Color.FromArgb(255, 46, 64, 96), Color.FromArgb(255, 14, 22, 38) }
+                    : new Color[] { Color.FromArgb(255, 212, 164, 132), Color.FromArgb(255, 88, 46, 36), Color.FromArgb(255, 26, 10, 10) };
+                using (LinearGradientBrush eb = Grad(0f, y, 0f, y + h, cols, new float[] { 0f, 0.5f, 1f }))
+                    g.FillPath(eb, rp);
+                using (Pen ep = new Pen(blue ? Color.FromArgb(235, 12, 26, 46) : Color.FromArgb(235, 40, 14, 10), 0.85f))
+                {
+                    ep.LineJoin = LineJoin.Round;
+                    g.DrawPath(ep, rp);
+                }
+            }
+            float nr = big ? 2.3f : 2.1f;
+            float nx = cx - 0.8f;
+            float ny = cy;
+            using (GraphicsPath gp = new GraphicsPath())
+            {
+                gp.AddEllipse(nx - nr, ny - nr, nr * 2f, nr * 2f);
+                Color c0 = blue ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 255, 250, 220);
+                Color c1 = blue ? Color.FromArgb(255, 80, 205, 255) : Color.FromArgb(255, 255, 130, 40);
+                Color c2 = blue ? Color.FromArgb(255, 20, 80, 150) : Color.FromArgb(255, 130, 28, 10);
+                using (LinearGradientBrush nb = Grad(nx - nr, ny - nr, nx + nr, ny + nr, new Color[] { c0, c1, c2 }, new float[] { 0f, 0.55f, 1f }))
+                    g.FillPath(nb, gp);
+                using (Pen np = new Pen(blue ? Color.FromArgb(255, 8, 20, 38) : Color.FromArgb(255, 34, 10, 8), 0.8f))
+                    g.DrawPath(np, gp);
+            }
+            using (SolidBrush hot = new SolidBrush(Color.FromArgb(255, 255, 255, 255)))
+            {
+                g.FillEllipse(hot, nx - 0.9f, ny - 0.9f, 1.8f, 1.8f);
+            }
+        }
+
+        // Blue-white "Starfang": sleek dart with swept wings and wingtip cannons.
+        private static void DrawBlueShip(Graphics g)
+        {
+            PointF[] wingL = Poly(13f, -4.0f, 3f, -13.5f, -6f, -23.0f, -14f, -24.0f, -19f, -20.0f, -12f, -9.0f, -21f, -5.6f, -24f, -2.4f);
+            PointF[] wingR = MirrorY(wingL);
+            Color[] wingCols = new Color[]
+            {
+                Color.FromArgb(255, 246, 253, 255),
+                Color.FromArgb(255, 186, 230, 255),
+                Color.FromArgb(255, 92, 164, 232),
+                Color.FromArgb(255, 38, 84, 152)
+            };
+            using (LinearGradientBrush wb = Grad(-8f, -25f, 10f, 4f, wingCols, new float[] { 0f, 0.30f, 0.68f, 1f }))
+            {
+                g.FillPolygon(wb, wingL);
+                g.FillPolygon(wb, wingR);
+            }
+            using (Pen wp = new Pen(Color.FromArgb(215, 228, 248, 255), 0.9f))
+            {
+                wp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(wp, wingL);
+                g.DrawPolygon(wp, wingR);
+            }
+            using (Pen gold = new Pen(Color.FromArgb(235, 255, 222, 150), 1.15f))
+            {
+                gold.StartCap = LineCap.Round;
+                gold.EndCap = LineCap.Round;
+                g.DrawLine(gold, 8.5f, -8.0f, -5.0f, -21.6f);
+                g.DrawLine(gold, 8.5f, 8.0f, -5.0f, 21.6f);
+            }
+            using (Pen panel = new Pen(Color.FromArgb(120, 235, 250, 255), 0.65f))
+            {
+                panel.StartCap = LineCap.Round;
+                panel.EndCap = LineCap.Round;
+                g.DrawLine(panel, 9.5f, -6.2f, -1.5f, -17.2f);
+                g.DrawLine(panel, 9.5f, 6.2f, -1.5f, 17.2f);
+            }
+            using (Pen ring = new Pen(Color.FromArgb(215, 250, 252, 255), 0.85f))
+            {
+                g.DrawEllipse(ring, -10.6f, -15.1f, 4.4f, 4.4f);
+                g.DrawEllipse(ring, -10.6f, 10.7f, 4.4f, 4.4f);
+            }
+            using (SolidBrush dot = new SolidBrush(Color.FromArgb(220, 255, 222, 150)))
+            {
+                g.FillEllipse(dot, -9.2f, -13.7f, 1.6f, 1.6f);
+                g.FillEllipse(dot, -9.2f, 12.1f, 1.6f, 1.6f);
+            }
+            DrawCannon(g, -13.5f, -22.4f, 0.5f, -22.4f, false);
+            DrawCannon(g, -13.5f, 22.4f, 0.5f, 22.4f, false);
+
+            PointF[] hull = Poly(31f, 0f, 27f, -2.1f, 20f, -3.6f, 9f, -4.9f, -6f, -5.5f, -16f, -4.9f, -24f, -4.0f, -29f, -2.7f, -31f, 0f,
+                -29f, 2.7f, -24f, 4.0f, -16f, 4.9f, -6f, 5.5f, 9f, 4.9f, 20f, 3.6f, 27f, 2.1f);
+            Color[] hullCols = new Color[]
+            {
+                Color.FromArgb(255, 250, 254, 255),
+                Color.FromArgb(255, 208, 240, 255),
+                Color.FromArgb(255, 130, 196, 246),
+                Color.FromArgb(255, 62, 120, 190),
+                Color.FromArgb(255, 24, 52, 102)
+            };
+            using (LinearGradientBrush hb = Grad(0f, -7f, 0f, 7f, hullCols, new float[] { 0f, 0.26f, 0.56f, 0.82f, 1f }))
+                g.FillPolygon(hb, hull);
+            using (Pen hp = new Pen(Color.FromArgb(225, 220, 245, 255), 0.95f))
+            {
+                hp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(hp, hull);
+            }
+            using (Pen nose = new Pen(Color.FromArgb(240, 255, 220, 150), 1.5f))
+            {
+                nose.StartCap = LineCap.Round;
+                nose.EndCap = LineCap.Round;
+                g.DrawLine(nose, 26.2f, -1.7f, 29.4f, 0f);
+                g.DrawLine(nose, 29.4f, 0f, 26.2f, 1.7f);
+            }
+            using (Pen spine = new Pen(Color.FromArgb(110, 255, 255, 255), 0.8f))
+            {
+                spine.StartCap = LineCap.Round;
+                spine.EndCap = LineCap.Round;
+                g.DrawLine(spine, 24f, -1.2f, -12f, -2.4f);
+                g.DrawLine(spine, -14f, -3.2f, -25f, -2.2f);
+            }
+            using (Pen seam = new Pen(Color.FromArgb(85, 8, 30, 62), 0.7f))
+            {
+                g.DrawLine(seam, 5.5f, -5.0f, 5.5f, -2.6f);
+                g.DrawLine(seam, 5.5f, 2.6f, 5.5f, 5.0f);
+                g.DrawLine(seam, -13f, -4.8f, -13f, -3.0f);
+                g.DrawLine(seam, -13f, 3.0f, -13f, 4.8f);
+            }
+            using (GraphicsPath cp = new GraphicsPath())
+            {
+                cp.AddBezier(19.5f, 0f, 16.5f, -3.3f, 9.0f, -4.0f, 4.2f, -2.0f);
+                cp.AddLine(4.2f, -2.0f, 2.6f, 0f);
+                cp.AddLine(2.6f, 0f, 4.2f, 2.0f);
+                cp.AddBezier(4.2f, 2.0f, 9.0f, 4.0f, 16.5f, 3.3f, 19.5f, 0f);
+                cp.CloseFigure();
+                Color[] cCols = new Color[]
+                {
+                    Color.FromArgb(255, 255, 255, 255),
+                    Color.FromArgb(255, 178, 246, 255),
+                    Color.FromArgb(255, 48, 150, 226),
+                    Color.FromArgb(255, 8, 40, 96)
+                };
+                using (LinearGradientBrush cb = Grad(9f, -4f, 13f, 4f, cCols, new float[] { 0f, 0.32f, 0.68f, 1f }))
+                    g.FillPath(cb, cp);
+                using (Pen cpen = new Pen(Color.FromArgb(235, 6, 22, 44), 0.9f))
+                {
+                    cpen.LineJoin = LineJoin.Round;
+                    g.DrawPath(cpen, cp);
+                }
+            }
+            using (SolidBrush spec = new SolidBrush(Color.FromArgb(225, 255, 255, 255)))
+            {
+                g.FillEllipse(spec, 10.2f, -2.0f, 5.0f, 1.5f);
+            }
+            DrawEngineHousing(g, -28.3f, -4.8f, true, false);
+            DrawEngineHousing(g, -28.3f, 4.8f, true, false);
+        }
+
+        // Red-orange "Razorclaw": twin-pronged claw wings, heavier build.
+        private static void DrawRedShip(Graphics g)
+        {
+            PointF[] wingL = Poly(9f, -4.0f, 20f, -20.0f, 14f, -24.0f, 4f, -12.5f, -3f, -23.0f, -13f, -23.5f, -16f, -18.0f, -9f, -8.0f, -21f, -5.8f, -24f, -2.6f);
+            PointF[] wingR = MirrorY(wingL);
+            Color[] wingCols = new Color[]
+            {
+                Color.FromArgb(255, 255, 222, 200),
+                Color.FromArgb(255, 255, 146, 106),
+                Color.FromArgb(255, 222, 80, 54),
+                Color.FromArgb(255, 132, 32, 34)
+            };
+            using (LinearGradientBrush wb = Grad(-8f, -25f, 12f, 4f, wingCols, new float[] { 0f, 0.30f, 0.68f, 1f }))
+            {
+                g.FillPolygon(wb, wingL);
+                g.FillPolygon(wb, wingR);
+            }
+            using (Pen wp = new Pen(Color.FromArgb(215, 255, 230, 210), 0.9f))
+            {
+                wp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(wp, wingL);
+                g.DrawPolygon(wp, wingR);
+            }
+            using (Pen gold = new Pen(Color.FromArgb(235, 255, 222, 150), 1.15f))
+            {
+                gold.StartCap = LineCap.Round;
+                gold.EndCap = LineCap.Round;
+                g.DrawLine(gold, 11.0f, -5.9f, 17.3f, -17.0f);
+                g.DrawLine(gold, 11.0f, 5.9f, 17.3f, 17.0f);
+                g.DrawLine(gold, 2.0f, -14.5f, -4.0f, -21.5f);
+                g.DrawLine(gold, 2.0f, 14.5f, -4.0f, 21.5f);
+            }
+            using (Pen panel = new Pen(Color.FromArgb(120, 255, 238, 220), 0.65f))
+            {
+                panel.StartCap = LineCap.Round;
+                panel.EndCap = LineCap.Round;
+                g.DrawLine(panel, 8.0f, -7.0f, 15.6f, -17.9f);
+                g.DrawLine(panel, 8.0f, 7.0f, 15.6f, 17.9f);
+            }
+            using (Pen ring = new Pen(Color.FromArgb(215, 255, 240, 220), 0.85f))
+            {
+                g.DrawEllipse(ring, -9.7f, -15.7f, 4.4f, 4.4f);
+                g.DrawEllipse(ring, -9.7f, 11.3f, 4.4f, 4.4f);
+            }
+            using (SolidBrush dot = new SolidBrush(Color.FromArgb(225, 255, 220, 150)))
+            {
+                g.FillEllipse(dot, -8.3f, -14.3f, 1.6f, 1.6f);
+                g.FillEllipse(dot, -8.3f, 12.7f, 1.6f, 1.6f);
+            }
+            DrawCannon(g, 16.5f, -21.8f, 27.2f, -21.8f, true);
+            DrawCannon(g, 16.5f, 21.8f, 27.2f, 21.8f, true);
+            DrawCannon(g, -10.0f, -22.2f, -2.2f, -22.2f, true);
+            DrawCannon(g, -10.0f, 22.2f, -2.2f, 22.2f, true);
+
+            PointF[] hull = Poly(30f, 0f, 26f, -2.2f, 19f, -3.8f, 8f, -5.1f, -6f, -5.8f, -16f, -5.2f, -24f, -4.2f, -29f, -2.7f, -31f, 0f,
+                -29f, 2.7f, -24f, 4.2f, -16f, 5.2f, -6f, 5.8f, 8f, 5.1f, 19f, 3.8f, 26f, 2.2f);
+            Color[] hullCols = new Color[]
+            {
+                Color.FromArgb(255, 255, 238, 224),
+                Color.FromArgb(255, 255, 178, 140),
+                Color.FromArgb(255, 238, 102, 74),
+                Color.FromArgb(255, 180, 50, 40),
+                Color.FromArgb(255, 94, 18, 24)
+            };
+            using (LinearGradientBrush hb = Grad(0f, -7f, 0f, 7f, hullCols, new float[] { 0f, 0.26f, 0.56f, 0.82f, 1f }))
+                g.FillPolygon(hb, hull);
+            using (Pen hp = new Pen(Color.FromArgb(225, 255, 228, 208), 0.95f))
+            {
+                hp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(hp, hull);
+            }
+            using (Pen nose = new Pen(Color.FromArgb(240, 255, 222, 150), 1.5f))
+            {
+                nose.StartCap = LineCap.Round;
+                nose.EndCap = LineCap.Round;
+                g.DrawLine(nose, 25.2f, -1.8f, 28.4f, 0f);
+                g.DrawLine(nose, 28.4f, 0f, 25.2f, 1.8f);
+            }
+            using (Pen spine = new Pen(Color.FromArgb(110, 255, 248, 238), 0.8f))
+            {
+                spine.StartCap = LineCap.Round;
+                spine.EndCap = LineCap.Round;
+                g.DrawLine(spine, 23f, -1.3f, -12f, -2.5f);
+                g.DrawLine(spine, -14f, -3.3f, -25f, -2.3f);
+            }
+            using (Pen seam = new Pen(Color.FromArgb(95, 60, 12, 10), 0.7f))
+            {
+                g.DrawLine(seam, 5.0f, -5.2f, 5.0f, -2.6f);
+                g.DrawLine(seam, 5.0f, 2.6f, 5.0f, 5.2f);
+                g.DrawLine(seam, -13f, -5.0f, -13f, -3.0f);
+                g.DrawLine(seam, -13f, 3.0f, -13f, 5.0f);
+            }
+            using (GraphicsPath cp = new GraphicsPath())
+            {
+                cp.AddBezier(18.5f, 0f, 15.8f, -3.2f, 8.6f, -3.9f, 4.0f, -2.0f);
+                cp.AddLine(4.0f, -2.0f, 2.4f, 0f);
+                cp.AddLine(2.4f, 0f, 4.0f, 2.0f);
+                cp.AddBezier(4.0f, 2.0f, 8.6f, 3.9f, 15.8f, 3.2f, 18.5f, 0f);
+                cp.CloseFigure();
+                Color[] cCols = new Color[]
+                {
+                    Color.FromArgb(255, 255, 252, 226),
+                    Color.FromArgb(255, 255, 214, 128),
+                    Color.FromArgb(255, 235, 110, 36),
+                    Color.FromArgb(255, 72, 12, 10)
+                };
+                using (LinearGradientBrush cb = Grad(8f, -4f, 12f, 4f, cCols, new float[] { 0f, 0.32f, 0.68f, 1f }))
+                    g.FillPath(cb, cp);
+                using (Pen cpen = new Pen(Color.FromArgb(235, 40, 10, 8), 0.9f))
+                {
+                    cpen.LineJoin = LineJoin.Round;
+                    g.DrawPath(cpen, cp);
+                }
+            }
+            using (SolidBrush spec = new SolidBrush(Color.FromArgb(225, 255, 255, 255)))
+            {
+                g.FillEllipse(spec, 9.6f, -2.0f, 5.0f, 1.5f);
+            }
+            DrawEngineHousing(g, -28.6f, -5.0f, false, true);
+            DrawEngineHousing(g, -28.6f, 5.0f, false, true);
+        }
+
+        // Long twin barrel for the heavy gunships.
+        private static void DrawHeavyCannon(Graphics g, float x0, float y0, float x1, float y1, bool red)
+        {
+            float hw = 4.6f;
+            using (GraphicsPath rp = RoundRect(x0 + 4f, y0 - hw * 0.5f, 11f, hw, 1.8f))
+            {
+                Color[] cols = red
+                    ? new Color[] { Color.FromArgb(255, 226, 180, 146), Color.FromArgb(255, 100, 52, 40), Color.FromArgb(255, 28, 10, 10) }
+                    : new Color[] { Color.FromArgb(255, 168, 194, 226), Color.FromArgb(255, 52, 72, 104), Color.FromArgb(255, 12, 22, 40) };
+                using (LinearGradientBrush b = Grad(0f, y0 - hw * 0.5f, 0f, y0 + hw * 0.5f, cols, new float[] { 0f, 0.5f, 1f }))
+                    g.FillPath(b, rp);
+                using (Pen p = new Pen(red ? Color.FromArgb(240, 42, 14, 10) : Color.FromArgb(240, 8, 20, 40), 0.9f))
+                    g.DrawPath(p, rp);
+            }
+            using (Pen casing = new Pen(red ? Color.FromArgb(255, 66, 26, 18) : Color.FromArgb(255, 22, 44, 72), 5.4f))
+            {
+                casing.StartCap = LineCap.Round;
+                casing.EndCap = LineCap.Round;
+                g.DrawLine(casing, x0, y0, x1, y1);
+            }
+            using (Pen steel = new Pen(red ? Color.FromArgb(255, 228, 186, 148) : Color.FromArgb(255, 180, 214, 246), 3.0f))
+            {
+                steel.StartCap = LineCap.Round;
+                steel.EndCap = LineCap.Round;
+                g.DrawLine(steel, x0, y0, x1, y1);
+            }
+            using (Pen core = new Pen(red ? Color.FromArgb(255, 255, 240, 208) : Color.FromArgb(255, 232, 248, 255), 1.2f))
+            {
+                core.StartCap = LineCap.Round;
+                core.EndCap = LineCap.Round;
+                g.DrawLine(core, x0 + 5f, y0, x1 - 1f, y1);
+            }
+            using (SolidBrush muzzle = new SolidBrush(red ? Color.FromArgb(255, 255, 240, 205) : Color.FromArgb(255, 232, 248, 255)))
+                g.FillEllipse(muzzle, x1 - 2.0f, y1 - 2.0f, 4.0f, 4.0f);
+            using (Pen rim = new Pen(red ? Color.FromArgb(255, 66, 26, 18) : Color.FromArgb(255, 22, 44, 72), 0.9f))
+                g.DrawEllipse(rim, x1 - 2.5f, y1 - 2.5f, 5.0f, 5.0f);
+        }
+
+        // Blue-white interceptor "Wisp": needle fuselage, canards, small swept
+        // wings, one nose cannon and a single tail engine.
+        private static void DrawBlueLight(Graphics g)
+        {
+            PointF[] wingL = Poly(3f, -3.0f, -8f, -13.0f, -16f, -13.6f, -16.6f, -7.0f, -22f, -3.2f, -24f, -1.8f);
+            PointF[] wingR = MirrorY(wingL);
+            Color[] wingCols =
+            {
+                Color.FromArgb(255, 246, 253, 255),
+                Color.FromArgb(255, 190, 232, 255),
+                Color.FromArgb(255, 96, 168, 234),
+                Color.FromArgb(255, 40, 88, 156)
+            };
+            using (LinearGradientBrush wb = Grad(-8f, -14f, 8f, 4f, wingCols, new float[] { 0f, 0.30f, 0.68f, 1f }))
+            {
+                g.FillPolygon(wb, wingL);
+                g.FillPolygon(wb, wingR);
+            }
+            using (Pen wp = new Pen(Color.FromArgb(215, 228, 248, 255), 0.85f))
+            {
+                wp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(wp, wingL);
+                g.DrawPolygon(wp, wingR);
+            }
+            using (Pen gold = new Pen(Color.FromArgb(235, 255, 222, 150), 1.0f))
+            {
+                gold.StartCap = LineCap.Round;
+                gold.EndCap = LineCap.Round;
+                g.DrawLine(gold, 0.0f, -5.2f, -13.5f, -11.8f);
+                g.DrawLine(gold, 0.0f, 5.2f, -13.5f, 11.8f);
+            }
+            PointF[] canL = Poly(20f, -2.2f, 14f, -9.4f, 10.2f, -8.8f, 13.8f, -2.6f);
+            PointF[] canR = MirrorY(canL);
+            using (LinearGradientBrush wb = Grad(21f, -3f, 11f, -9f, wingCols, new float[] { 0f, 0.35f, 0.72f, 1f }))
+            {
+                g.FillPolygon(wb, canL);
+                g.FillPolygon(wb, canR);
+            }
+            using (Pen wp = new Pen(Color.FromArgb(205, 228, 248, 255), 0.8f))
+            {
+                g.DrawPolygon(wp, canL);
+                g.DrawPolygon(wp, canR);
+            }
+            PointF[] hull = Poly(29f, 0f, 26f, -1.4f, 18f, -2.6f, 5f, -3.4f, -11f, -3.6f, -22f, -3.0f, -28f, -2.0f, -31f, 0f,
+                -28f, 2.0f, -22f, 3.0f, -11f, 3.6f, 5f, 3.4f, 18f, 2.6f, 26f, 1.4f);
+            Color[] hullCols =
+            {
+                Color.FromArgb(255, 250, 254, 255),
+                Color.FromArgb(255, 212, 242, 255),
+                Color.FromArgb(255, 138, 202, 248),
+                Color.FromArgb(255, 66, 126, 196),
+                Color.FromArgb(255, 26, 56, 108)
+            };
+            using (LinearGradientBrush hb = Grad(0f, -5f, 0f, 5f, hullCols, new float[] { 0f, 0.26f, 0.56f, 0.82f, 1f }))
+                g.FillPolygon(hb, hull);
+            using (Pen hp = new Pen(Color.FromArgb(225, 220, 245, 255), 0.9f))
+            {
+                hp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(hp, hull);
+            }
+            using (Pen casing = new Pen(Color.FromArgb(255, 18, 36, 60), 2.6f))
+            {
+                casing.StartCap = LineCap.Round;
+                casing.EndCap = LineCap.Round;
+                g.DrawLine(casing, 27f, 0f, 31.7f, 0f);
+            }
+            using (Pen bright = new Pen(Color.FromArgb(255, 170, 210, 240), 1.1f))
+            {
+                bright.StartCap = LineCap.Round;
+                bright.EndCap = LineCap.Round;
+                g.DrawLine(bright, 27f, 0f, 31.7f, 0f);
+            }
+            using (SolidBrush tip = new SolidBrush(Color.FromArgb(255, 226, 250, 255)))
+                g.FillEllipse(tip, 30.5f, -1.2f, 2.4f, 2.4f);
+            using (Pen nose = new Pen(Color.FromArgb(240, 255, 220, 150), 1.3f))
+            {
+                nose.StartCap = LineCap.Round;
+                nose.EndCap = LineCap.Round;
+                g.DrawLine(nose, 23.6f, -1.2f, 26.4f, 0f);
+                g.DrawLine(nose, 26.4f, 0f, 23.6f, 1.2f);
+            }
+            using (Pen spine = new Pen(Color.FromArgb(105, 255, 255, 255), 0.7f))
+            {
+                spine.StartCap = LineCap.Round;
+                spine.EndCap = LineCap.Round;
+                g.DrawLine(spine, 21f, -0.9f, -12f, -1.8f);
+                g.DrawLine(spine, -14f, -2.6f, -25f, -1.7f);
+            }
+            using (GraphicsPath cp = new GraphicsPath())
+            {
+                cp.AddBezier(14.0f, 0f, 12.2f, -2.4f, 7.6f, -3.0f, 4.6f, -1.6f);
+                cp.AddLine(4.6f, -1.6f, 3.6f, 0f);
+                cp.AddLine(3.6f, 0f, 4.6f, 1.6f);
+                cp.AddBezier(4.6f, 1.6f, 7.6f, 3.0f, 12.2f, 2.4f, 14.0f, 0f);
+                cp.CloseFigure();
+                Color[] cCols =
+                {
+                    Color.FromArgb(255, 255, 255, 255),
+                    Color.FromArgb(255, 182, 246, 255),
+                    Color.FromArgb(255, 52, 152, 228),
+                    Color.FromArgb(255, 8, 40, 96)
+                };
+                using (LinearGradientBrush cb = Grad(7f, -3f, 10f, 3f, cCols, new float[] { 0f, 0.32f, 0.68f, 1f }))
+                    g.FillPath(cb, cp);
+                using (Pen cpen = new Pen(Color.FromArgb(235, 6, 22, 44), 0.8f))
+                {
+                    cpen.LineJoin = LineJoin.Round;
+                    g.DrawPath(cpen, cp);
+                }
+            }
+            using (SolidBrush spec = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
+                g.FillEllipse(spec, 7.8f, -1.7f, 3.6f, 1.1f);
+            DrawEngineHousing(g, -29.0f, 0f, true, false);
+        }
+
+        // Red-orange interceptor "Stinger": compact forward-claw dart, single
+        // nose cannon and one tail engine.
+        private static void DrawRedLight(Graphics g)
+        {
+            PointF[] wingL = Poly(9f, -3.2f, 21f, -12.6f, 25.2f, -10.8f, 13.6f, -5.0f, -3f, -11.6f, -13f, -11.2f, -12f, -4.8f, -22f, -3.0f, -24f, -1.8f);
+            PointF[] wingR = MirrorY(wingL);
+            Color[] wingCols =
+            {
+                Color.FromArgb(255, 255, 224, 202),
+                Color.FromArgb(255, 255, 148, 108),
+                Color.FromArgb(255, 224, 82, 56),
+                Color.FromArgb(255, 134, 32, 34)
+            };
+            using (LinearGradientBrush wb = Grad(-8f, -14f, 12f, 4f, wingCols, new float[] { 0f, 0.30f, 0.68f, 1f }))
+            {
+                g.FillPolygon(wb, wingL);
+                g.FillPolygon(wb, wingR);
+            }
+            using (Pen wp = new Pen(Color.FromArgb(215, 255, 230, 210), 0.85f))
+            {
+                wp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(wp, wingL);
+                g.DrawPolygon(wp, wingR);
+            }
+            using (Pen gold = new Pen(Color.FromArgb(235, 255, 222, 150), 1.0f))
+            {
+                gold.StartCap = LineCap.Round;
+                gold.EndCap = LineCap.Round;
+                g.DrawLine(gold, 10.6f, -4.8f, 19.8f, -11.6f);
+                g.DrawLine(gold, 10.6f, 4.8f, 19.8f, 11.6f);
+                g.DrawLine(gold, -2.2f, -7.2f, -10.6f, -10.2f);
+                g.DrawLine(gold, -2.2f, 7.2f, -10.6f, 10.2f);
+            }
+            PointF[] hull = Poly(29.4f, 0f, 26f, -1.7f, 18f, -2.9f, 5f, -3.7f, -11f, -3.9f, -22f, -3.1f, -28f, -2.1f, -31f, 0f,
+                -28f, 2.1f, -22f, 3.1f, -11f, 3.9f, 5f, 3.7f, 18f, 2.9f, 26f, 1.7f);
+            Color[] hullCols =
+            {
+                Color.FromArgb(255, 255, 240, 226),
+                Color.FromArgb(255, 255, 182, 144),
+                Color.FromArgb(255, 240, 106, 78),
+                Color.FromArgb(255, 184, 52, 42),
+                Color.FromArgb(255, 96, 20, 26)
+            };
+            using (LinearGradientBrush hb = Grad(0f, -5f, 0f, 5f, hullCols, new float[] { 0f, 0.26f, 0.56f, 0.82f, 1f }))
+                g.FillPolygon(hb, hull);
+            using (Pen hp = new Pen(Color.FromArgb(225, 255, 228, 208), 0.9f))
+            {
+                hp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(hp, hull);
+            }
+            using (Pen casing = new Pen(Color.FromArgb(255, 56, 22, 16), 2.7f))
+            {
+                casing.StartCap = LineCap.Round;
+                casing.EndCap = LineCap.Round;
+                g.DrawLine(casing, 27f, 0f, 31.7f, 0f);
+            }
+            using (Pen bright = new Pen(Color.FromArgb(255, 240, 196, 158), 1.15f))
+            {
+                bright.StartCap = LineCap.Round;
+                bright.EndCap = LineCap.Round;
+                g.DrawLine(bright, 27f, 0f, 31.7f, 0f);
+            }
+            using (SolidBrush tip = new SolidBrush(Color.FromArgb(255, 255, 244, 206)))
+                g.FillEllipse(tip, 30.5f, -1.2f, 2.4f, 2.4f);
+            using (Pen nose = new Pen(Color.FromArgb(240, 255, 222, 150), 1.3f))
+            {
+                nose.StartCap = LineCap.Round;
+                nose.EndCap = LineCap.Round;
+                g.DrawLine(nose, 23.6f, -1.3f, 26.4f, 0f);
+                g.DrawLine(nose, 26.4f, 0f, 23.6f, 1.3f);
+            }
+            using (Pen spine = new Pen(Color.FromArgb(105, 255, 248, 238), 0.7f))
+            {
+                spine.StartCap = LineCap.Round;
+                spine.EndCap = LineCap.Round;
+                g.DrawLine(spine, 21f, -1.0f, -12f, -1.9f);
+                g.DrawLine(spine, -14f, -2.7f, -25f, -1.8f);
+            }
+            using (GraphicsPath cp = new GraphicsPath())
+            {
+                cp.AddBezier(14.4f, 0f, 12.6f, -2.5f, 7.8f, -3.1f, 4.6f, -1.7f);
+                cp.AddLine(4.6f, -1.7f, 3.6f, 0f);
+                cp.AddLine(3.6f, 0f, 4.6f, 1.7f);
+                cp.AddBezier(4.6f, 1.7f, 7.8f, 3.1f, 12.6f, 2.5f, 14.4f, 0f);
+                cp.CloseFigure();
+                Color[] cCols =
+                {
+                    Color.FromArgb(255, 255, 252, 226),
+                    Color.FromArgb(255, 255, 214, 128),
+                    Color.FromArgb(255, 235, 110, 36),
+                    Color.FromArgb(255, 72, 12, 10)
+                };
+                using (LinearGradientBrush cb = Grad(7f, -3f, 10f, 3f, cCols, new float[] { 0f, 0.32f, 0.68f, 1f }))
+                    g.FillPath(cb, cp);
+                using (Pen cpen = new Pen(Color.FromArgb(235, 40, 10, 8), 0.8f))
+                {
+                    cpen.LineJoin = LineJoin.Round;
+                    g.DrawPath(cpen, cp);
+                }
+            }
+            using (SolidBrush spec = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
+                g.FillEllipse(spec, 7.8f, -1.8f, 3.6f, 1.1f);
+            DrawEngineHousing(g, -29.0f, 0f, false, false);
+        }
+
+        // Blue-white heavy gunship "Bulwark": broad armoured hull, twin
+        // shoulder cannons, command bridge and a four-nozzle engine block.
+        private static void DrawBlueHeavy(Graphics g)
+        {
+            PointF[] wingL = Poly(12f, -7.5f, 7f, -19f, -7f, -25f, -21f, -26.5f, -28f, -22.5f, -26f, -13f, -19f, -8.2f, -24f, -6f);
+            PointF[] wingR = MirrorY(wingL);
+            Color[] wingCols =
+            {
+                Color.FromArgb(255, 246, 252, 255),
+                Color.FromArgb(255, 180, 212, 246),
+                Color.FromArgb(255, 88, 130, 192),
+                Color.FromArgb(255, 32, 60, 108)
+            };
+            using (LinearGradientBrush wb = Grad(-10f, -27f, 14f, 6f, wingCols, new float[] { 0f, 0.30f, 0.68f, 1f }))
+            {
+                g.FillPolygon(wb, wingL);
+                g.FillPolygon(wb, wingR);
+            }
+            using (Pen wp = new Pen(Color.FromArgb(220, 226, 246, 255), 1.0f))
+            {
+                wp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(wp, wingL);
+                g.DrawPolygon(wp, wingR);
+            }
+            PointF[] slabL = Poly(-14f, -23.5f, -21f, -24.2f, -26f, -21.2f, -24.6f, -15f, -19f, -13f, -15.4f, -19.5f);
+            PointF[] slabR = MirrorY(slabL);
+            using (SolidBrush slab = new SolidBrush(Color.FromArgb(165, 20, 36, 68)))
+            {
+                g.FillPolygon(slab, slabL);
+                g.FillPolygon(slab, slabR);
+            }
+            using (Pen sp = new Pen(Color.FromArgb(160, 226, 244, 255), 0.7f))
+            {
+                g.DrawPolygon(sp, slabL);
+                g.DrawPolygon(sp, slabR);
+            }
+            using (Pen gold = new Pen(Color.FromArgb(235, 255, 222, 150), 1.35f))
+            {
+                gold.StartCap = LineCap.Round;
+                gold.EndCap = LineCap.Round;
+                g.DrawLine(gold, 8.4f, -10.5f, -6.2f, -21.6f);
+                g.DrawLine(gold, 8.4f, 10.5f, -6.2f, 21.6f);
+                g.DrawLine(gold, -20f, -21.5f, -25f, -20.4f);
+                g.DrawLine(gold, -20f, 21.5f, -25f, 20.4f);
+            }
+            using (Pen panel = new Pen(Color.FromArgb(110, 235, 250, 255), 0.7f))
+            {
+                g.DrawLine(panel, 4.0f, -15.8f, -9.0f, -21.0f);
+                g.DrawLine(panel, 4.0f, 15.8f, -9.0f, 21.0f);
+            }
+            using (Pen ring = new Pen(Color.FromArgb(220, 250, 252, 255), 1.0f))
+            {
+                g.DrawEllipse(ring, -13.2f, -20.6f, 6.0f, 6.0f);
+                g.DrawEllipse(ring, -13.2f, 14.6f, 6.0f, 6.0f);
+            }
+            using (SolidBrush dot = new SolidBrush(Color.FromArgb(225, 255, 222, 150)))
+            {
+                g.FillEllipse(dot, -11.4f, -18.8f, 2.4f, 2.4f);
+                g.FillEllipse(dot, -11.4f, 16.4f, 2.4f, 2.4f);
+            }
+            PointF[] hull = Poly(31f, 0f, 28f, -4f, 22f, -7.5f, 12f, -9.5f, -2f, -10f, -14f, -9.5f, -24f, -8f, -28.5f, -5.5f, -31.5f, -2.5f, -31.5f, 2.5f,
+                -28.5f, 5.5f, -24f, 8f, -14f, 9.5f, -2f, 10f, 12f, 9.5f, 22f, 7.5f, 28f, 4f);
+            Color[] hullCols =
+            {
+                Color.FromArgb(255, 246, 251, 255),
+                Color.FromArgb(255, 204, 226, 248),
+                Color.FromArgb(255, 136, 170, 214),
+                Color.FromArgb(255, 74, 102, 148),
+                Color.FromArgb(255, 26, 42, 74)
+            };
+            using (LinearGradientBrush hb = Grad(0f, -11f, 0f, 11f, hullCols, new float[] { 0f, 0.24f, 0.55f, 0.82f, 1f }))
+                g.FillPolygon(hb, hull);
+            using (Pen hp = new Pen(Color.FromArgb(230, 224, 245, 255), 1.1f))
+            {
+                hp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(hp, hull);
+            }
+            PointF[] dorsal = Poly(15f, -5.8f, 5f, -7.4f, -14f, -7f, -23f, -5.2f, -16f, -3.4f, 2f, -3.4f, 13f, -3.0f);
+            using (LinearGradientBrush db = Grad(0f, -8f, 0f, -3f,
+                new Color[] { Color.FromArgb(235, 255, 255, 255), Color.FromArgb(235, 150, 186, 226), Color.FromArgb(220, 70, 100, 148) }, new float[] { 0f, 0.5f, 1f }))
+                g.FillPolygon(db, dorsal);
+            using (Pen dp = new Pen(Color.FromArgb(160, 20, 40, 74), 0.7f))
+                g.DrawPolygon(dp, dorsal);
+            using (Pen seam = new Pen(Color.FromArgb(95, 8, 28, 58), 0.8f))
+            {
+                g.DrawLine(seam, 8f, -8.8f, 8f, -4.4f);
+                g.DrawLine(seam, 8f, 4.4f, 8f, 8.8f);
+                g.DrawLine(seam, -16f, -8.6f, -16f, -6.4f);
+                g.DrawLine(seam, -16f, 6.4f, -16f, 8.6f);
+            }
+            using (Pen spine = new Pen(Color.FromArgb(95, 255, 255, 255), 0.8f))
+            {
+                spine.StartCap = LineCap.Round;
+                spine.EndCap = LineCap.Round;
+                g.DrawLine(spine, 25f, -0.8f, -12f, -1.4f);
+            }
+            using (Pen nose = new Pen(Color.FromArgb(240, 255, 222, 150), 1.7f))
+            {
+                nose.StartCap = LineCap.Round;
+                nose.EndCap = LineCap.Round;
+                g.DrawLine(nose, 25.6f, -2.0f, 29.2f, 0f);
+                g.DrawLine(nose, 29.2f, 0f, 25.6f, 2.0f);
+            }
+            using (GraphicsPath br = RoundRect(-2f, -4.2f, 13f, 8.4f, 2.2f))
+            {
+                using (LinearGradientBrush bb = Grad(0f, -4.2f, 0f, 4.2f,
+                    new Color[] { Color.FromArgb(255, 210, 232, 252), Color.FromArgb(255, 92, 132, 180), Color.FromArgb(255, 24, 40, 70) }, new float[] { 0f, 0.5f, 1f }))
+                    g.FillPath(bb, br);
+                using (Pen bp = new Pen(Color.FromArgb(240, 8, 22, 44), 1.0f))
+                {
+                    bp.LineJoin = LineJoin.Round;
+                    g.DrawPath(bp, br);
+                }
+            }
+            using (GraphicsPath cp = new GraphicsPath())
+            {
+                cp.AddBezier(10.0f, 0f, 8.2f, -2.8f, 3.6f, -3.2f, 0.8f, -1.8f);
+                cp.AddLine(0.8f, -1.8f, 0.0f, 0f);
+                cp.AddLine(0.0f, 0f, 0.8f, 1.8f);
+                cp.AddBezier(0.8f, 1.8f, 3.6f, 3.2f, 8.2f, 2.8f, 10.0f, 0f);
+                cp.CloseFigure();
+                Color[] cCols =
+                {
+                    Color.FromArgb(255, 255, 255, 255),
+                    Color.FromArgb(255, 182, 246, 255),
+                    Color.FromArgb(255, 48, 148, 226),
+                    Color.FromArgb(255, 8, 36, 88)
+                };
+                using (LinearGradientBrush cb = Grad(4f, -3f, 7f, 3f, cCols, new float[] { 0f, 0.32f, 0.68f, 1f }))
+                    g.FillPath(cb, cp);
+                using (Pen cpen = new Pen(Color.FromArgb(240, 6, 20, 42), 0.9f))
+                {
+                    cpen.LineJoin = LineJoin.Round;
+                    g.DrawPath(cpen, cp);
+                }
+            }
+            using (SolidBrush spec = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
+                g.FillEllipse(spec, 4.0f, -1.9f, 3.6f, 1.1f);
+            DrawHeavyCannon(g, -1f, -8.4f, 30.8f, -8.4f, false);
+            DrawHeavyCannon(g, -1f, 8.4f, 30.8f, 8.4f, false);
+            using (GraphicsPath eb = RoundRect(-31.4f, -11.6f, 7.6f, 23.2f, 2.4f))
+            {
+                Color[] eCols =
+                {
+                    Color.FromArgb(255, 156, 182, 216),
+                    Color.FromArgb(255, 52, 72, 106),
+                    Color.FromArgb(255, 12, 20, 36)
+                };
+                using (LinearGradientBrush ebb = Grad(0f, -11.6f, 0f, 11.6f, eCols, new float[] { 0f, 0.45f, 1f }))
+                    g.FillPath(ebb, eb);
+                using (Pen ep = new Pen(Color.FromArgb(240, 8, 18, 34), 1.1f))
+                {
+                    ep.LineJoin = LineJoin.Round;
+                    g.DrawPath(ep, eb);
+                }
+            }
+            float[] nozY = { -8.6f, -2.9f, 2.9f, 8.6f };
+            for (int i = 0; i < nozY.Length; i++)
+            {
+                float ny = nozY[i];
+                using (GraphicsPath gp = new GraphicsPath())
+                {
+                    gp.AddEllipse(-30.6f, ny - 2.1f, 4.2f, 4.2f);
+                    using (LinearGradientBrush nb = Grad(-30.6f, ny - 2.1f, -26.4f, ny + 2.1f,
+                        new Color[] { Color.FromArgb(255, 255, 255, 255), Color.FromArgb(255, 86, 208, 255), Color.FromArgb(255, 18, 74, 140) }, new float[] { 0f, 0.55f, 1f }))
+                        g.FillPath(nb, gp);
+                    using (Pen np = new Pen(Color.FromArgb(255, 6, 16, 32), 0.9f))
+                        g.DrawPath(np, gp);
+                }
+            }
+        }
+
+        // Red-orange heavy gunship "Dreadmaw": manta-claw armoured hull, twin
+        // heavy cannons, armoured bridge and a four-nozzle engine block.
+        private static void DrawRedHeavy(Graphics g)
+        {
+            PointF[] wingL = Poly(13f, -8.0f, 24f, -21.0f, 31.5f, -25.0f, 32.0f, -19.5f, 19.0f, -11.5f, 3.0f, -20.0f, -9.0f, -27.0f, -21.0f, -28.0f, -28.5f, -24.5f, -26.5f, -17.0f, -16.5f, -9.0f);
+            PointF[] wingR = MirrorY(wingL);
+            Color[] wingCols =
+            {
+                Color.FromArgb(255, 255, 216, 192),
+                Color.FromArgb(255, 255, 136, 98),
+                Color.FromArgb(255, 204, 68, 48),
+                Color.FromArgb(255, 116, 28, 28)
+            };
+            using (LinearGradientBrush wb = Grad(-10f, -28f, 14f, 6f, wingCols, new float[] { 0f, 0.30f, 0.68f, 1f }))
+            {
+                g.FillPolygon(wb, wingL);
+                g.FillPolygon(wb, wingR);
+            }
+            using (Pen wp = new Pen(Color.FromArgb(220, 255, 230, 210), 1.0f))
+            {
+                wp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(wp, wingL);
+                g.DrawPolygon(wp, wingR);
+            }
+            PointF[] slabL = Poly(-14f, -24.5f, -22f, -25.0f, -26.5f, -21.8f, -24.2f, -16.2f, -18f, -14.2f, -15.0f, -20.0f);
+            PointF[] slabR = MirrorY(slabL);
+            using (SolidBrush slab = new SolidBrush(Color.FromArgb(150, 52, 12, 14)))
+            {
+                g.FillPolygon(slab, slabL);
+                g.FillPolygon(slab, slabR);
+            }
+            using (Pen sp = new Pen(Color.FromArgb(160, 255, 214, 190), 0.7f))
+            {
+                g.DrawPolygon(sp, slabL);
+                g.DrawPolygon(sp, slabR);
+            }
+            using (Pen gold = new Pen(Color.FromArgb(235, 255, 222, 150), 1.35f))
+            {
+                gold.StartCap = LineCap.Round;
+                gold.EndCap = LineCap.Round;
+                g.DrawLine(gold, 14.0f, -12.5f, 27.4f, -21.0f);
+                g.DrawLine(gold, 14.0f, 12.5f, 27.4f, 21.0f);
+                g.DrawLine(gold, -9.0f, -14.5f, -19.5f, -23.0f);
+                g.DrawLine(gold, -9.0f, 14.5f, -19.5f, 23.0f);
+            }
+            using (Pen panel = new Pen(Color.FromArgb(110, 255, 240, 220), 0.7f))
+            {
+                g.DrawLine(panel, 10.0f, -14.5f, -4.0f, -21.0f);
+                g.DrawLine(panel, 10.0f, 14.5f, -4.0f, 21.0f);
+            }
+            using (Pen ring = new Pen(Color.FromArgb(220, 255, 240, 220), 1.0f))
+            {
+                g.DrawEllipse(ring, -13.4f, -21.2f, 6.0f, 6.0f);
+                g.DrawEllipse(ring, -13.4f, 15.2f, 6.0f, 6.0f);
+            }
+            using (SolidBrush dot = new SolidBrush(Color.FromArgb(225, 255, 220, 150)))
+            {
+                g.FillEllipse(dot, -11.6f, -19.4f, 2.4f, 2.4f);
+                g.FillEllipse(dot, -11.6f, 17.0f, 2.4f, 2.4f);
+            }
+            PointF[] hull = Poly(30.5f, 0f, 27f, -4.5f, 20f, -8.5f, 10f, -10.5f, -4f, -11f, -16f, -10f, -25f, -8f, -29.5f, -5f, -31.5f, -2.2f, -31.5f, 2.2f,
+                -29.5f, 5f, -25f, 8f, -16f, 10f, -4f, 11f, 10f, 10.5f, 20f, 8.5f, 27f, 4.5f);
+            Color[] hullCols =
+            {
+                Color.FromArgb(255, 255, 232, 214),
+                Color.FromArgb(255, 255, 164, 126),
+                Color.FromArgb(255, 224, 88, 62),
+                Color.FromArgb(255, 150, 38, 34),
+                Color.FromArgb(255, 74, 14, 18)
+            };
+            using (LinearGradientBrush hb = Grad(0f, -12f, 0f, 12f, hullCols, new float[] { 0f, 0.24f, 0.55f, 0.82f, 1f }))
+                g.FillPolygon(hb, hull);
+            using (Pen hp = new Pen(Color.FromArgb(230, 255, 228, 208), 1.1f))
+            {
+                hp.LineJoin = LineJoin.Round;
+                g.DrawPolygon(hp, hull);
+            }
+            PointF[] dorsal = Poly(14f, -5.6f, 4f, -7.8f, -14f, -7.4f, -23f, -5.4f, -16f, -3.6f, 2f, -3.6f, 12f, -3.2f);
+            using (LinearGradientBrush db = Grad(0f, -8f, 0f, -3f,
+                new Color[] { Color.FromArgb(235, 255, 236, 220), Color.FromArgb(235, 210, 120, 86), Color.FromArgb(220, 104, 32, 26) }, new float[] { 0f, 0.5f, 1f }))
+                g.FillPolygon(db, dorsal);
+            using (Pen dp = new Pen(Color.FromArgb(160, 60, 14, 12), 0.7f))
+                g.DrawPolygon(dp, dorsal);
+            using (Pen seam = new Pen(Color.FromArgb(100, 70, 16, 14), 0.8f))
+            {
+                g.DrawLine(seam, 7f, -9.8f, 7f, -4.6f);
+                g.DrawLine(seam, 7f, 4.6f, 7f, 9.8f);
+                g.DrawLine(seam, -17f, -9.2f, -17f, -6.8f);
+                g.DrawLine(seam, -17f, 6.8f, -17f, 9.2f);
+            }
+            using (Pen spine = new Pen(Color.FromArgb(95, 255, 248, 236), 0.8f))
+            {
+                spine.StartCap = LineCap.Round;
+                spine.EndCap = LineCap.Round;
+                g.DrawLine(spine, 24f, -0.9f, -12f, -1.6f);
+            }
+            using (Pen nose = new Pen(Color.FromArgb(240, 255, 220, 150), 1.7f))
+            {
+                nose.StartCap = LineCap.Round;
+                nose.EndCap = LineCap.Round;
+                g.DrawLine(nose, 24.6f, -2.2f, 28.6f, 0f);
+                g.DrawLine(nose, 28.6f, 0f, 24.6f, 2.2f);
+            }
+            using (GraphicsPath br = RoundRect(-3f, -4.6f, 13.4f, 9.2f, 2.2f))
+            {
+                using (LinearGradientBrush bb = Grad(0f, -4.6f, 0f, 4.6f,
+                    new Color[] { Color.FromArgb(255, 255, 214, 184), Color.FromArgb(255, 176, 74, 52), Color.FromArgb(255, 60, 14, 14) }, new float[] { 0f, 0.5f, 1f }))
+                    g.FillPath(bb, br);
+                using (Pen bp = new Pen(Color.FromArgb(240, 44, 12, 10), 1.0f))
+                {
+                    bp.LineJoin = LineJoin.Round;
+                    g.DrawPath(bp, br);
+                }
+            }
+            using (GraphicsPath cp = new GraphicsPath())
+            {
+                cp.AddBezier(9.4f, 0f, 7.8f, -3.0f, 3.4f, -3.4f, 0.6f, -1.9f);
+                cp.AddLine(0.6f, -1.9f, -0.2f, 0f);
+                cp.AddLine(-0.2f, 0f, 0.6f, 1.9f);
+                cp.AddBezier(0.6f, 1.9f, 3.4f, 3.4f, 7.8f, 3.0f, 9.4f, 0f);
+                cp.CloseFigure();
+                Color[] cCols =
+                {
+                    Color.FromArgb(255, 255, 252, 226),
+                    Color.FromArgb(255, 255, 214, 128),
+                    Color.FromArgb(255, 235, 110, 36),
+                    Color.FromArgb(255, 72, 12, 10)
+                };
+                using (LinearGradientBrush cb = Grad(3.6f, -3f, 6.8f, 3f, cCols, new float[] { 0f, 0.32f, 0.68f, 1f }))
+                    g.FillPath(cb, cp);
+                using (Pen cpen = new Pen(Color.FromArgb(240, 40, 10, 8), 0.9f))
+                {
+                    cpen.LineJoin = LineJoin.Round;
+                    g.DrawPath(cpen, cp);
+                }
+            }
+            using (SolidBrush spec = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
+                g.FillEllipse(spec, 3.6f, -2.0f, 3.6f, 1.1f);
+            DrawHeavyCannon(g, 0f, -9.2f, 30.8f, -9.2f, true);
+            DrawHeavyCannon(g, 0f, 9.2f, 30.8f, 9.2f, true);
+            using (GraphicsPath eb = RoundRect(-31.4f, -11.6f, 7.6f, 23.2f, 2.4f))
+            {
+                Color[] eCols =
+                {
+                    Color.FromArgb(255, 216, 168, 136),
+                    Color.FromArgb(255, 92, 48, 38),
+                    Color.FromArgb(255, 26, 10, 10)
+                };
+                using (LinearGradientBrush ebb = Grad(0f, -11.6f, 0f, 11.6f, eCols, new float[] { 0f, 0.45f, 1f }))
+                    g.FillPath(ebb, eb);
+                using (Pen ep = new Pen(Color.FromArgb(240, 42, 14, 10), 1.1f))
+                {
+                    ep.LineJoin = LineJoin.Round;
+                    g.DrawPath(ep, eb);
+                }
+            }
+            float[] nozY = { -8.6f, -2.9f, 2.9f, 8.6f };
+            for (int i = 0; i < nozY.Length; i++)
+            {
+                float ny = nozY[i];
+                using (GraphicsPath gp = new GraphicsPath())
+                {
+                    gp.AddEllipse(-30.6f, ny - 2.1f, 4.2f, 4.2f);
+                    using (LinearGradientBrush nb = Grad(-30.6f, ny - 2.1f, -26.4f, ny + 2.1f,
+                        new Color[] { Color.FromArgb(255, 255, 252, 224), Color.FromArgb(255, 255, 138, 46), Color.FromArgb(255, 136, 28, 10) }, new float[] { 0f, 0.55f, 1f }))
+                        g.FillPath(nb, gp);
+                    using (Pen np = new Pen(Color.FromArgb(255, 38, 10, 8), 0.9f))
+                        g.DrawPath(np, gp);
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    //  ArtPack: per-scene pre-rendered sprites sized for the current resolution.
+    //  GDI+ only has a fast path for nearest-neighbour 1:1 blits, so ships are
+    //  pre-rotated, and glows are pre-rendered at the exact pixel sizes we need.
+    //  That keeps the perf budget at 30fps while keeping smooth vector art.
+    // -------------------------------------------------------------------------
+    sealed class ArtPack : IDisposable
+    {
+        private const float WorldExtent = 66.6667f; // sprite art spans +-33.33 world units
+
+        public readonly float Scale;
+        public readonly int[] ShipSizes = new int[ShipType.Count];
+        public readonly float[] ShipFactors = new float[ShipType.Count];
+        public readonly int[] EngineSizes = new int[ShipType.Count];
+        public readonly int[] EngineWarpSizes = new int[ShipType.Count];
+        private readonly int[] shipAngleCounts = { 120, 90, 60 };
+        private readonly float[] shipAngleSteps = { 3f, 4f, 6f };
+
+        private readonly Bitmap[][][] shipSprites;      // [team][class][angleIndex]
+        private readonly Bitmap[,,] twinkleSprites;
+        private readonly int[] twinkleSizes;
+        private readonly Bitmap[] sparkleSprites;
+        private readonly int[] sparkleSizes;
+        private readonly Bitmap[,,] engineSprites;      // [team, class, variant]
+        private readonly Bitmap[,] boltHeadSprites;     // [team, class]
+        private readonly int[,] boltHeadSizes;          // [team, class]
+
+        public ArtPack(float scale)
+        {
+            Scale = scale;
+            float[] sizeK = { 0.78f, 1.00f, 1.44f };
+            float[] engK = { 34f, 46f, 66f };
+            float[] engWarpK = { 64f, 88f, 122f };
+            for (int cls = 0; cls < ShipType.Count; cls++)
+            {
+                ShipSizes[cls] = Math.Max(20, (int)Math.Round(68f * sizeK[cls] * scale));
+                ShipFactors[cls] = ShipSizes[cls] / WorldExtent;
+                EngineSizes[cls] = Math.Max(12, (int)Math.Round(engK[cls] * scale));
+                EngineWarpSizes[cls] = Math.Max(22, (int)Math.Round(engWarpK[cls] * scale));
+            }
+
+            shipSprites = new Bitmap[2][][];
+            for (int team = 0; team < 2; team++)
+            {
+                shipSprites[team] = new Bitmap[ShipType.Count][];
+                for (int cls = 0; cls < ShipType.Count; cls++)
+                {
+                    int n = shipAngleCounts[cls];
+                    int D = ShipSizes[cls];
+                    float f = ShipFactors[cls];
+                    float step = shipAngleSteps[cls];
+                    Bitmap[] arr = new Bitmap[n];
+                    for (int k = 0; k < n; k++)
+                    {
+                        Bitmap bmp = new Bitmap(D, D, PixelFormat.Format32bppPArgb);
+                        using (Graphics g = Graphics.FromImage(bmp))
+                        {
+                            g.Clear(Color.Transparent);
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.CompositingQuality = CompositingQuality.HighQuality;
+                            g.TranslateTransform(D * 0.5f, D * 0.5f);
+                            g.RotateTransform(k * step);
+                            g.ScaleTransform(f, f);
+                            Art.DrawShipBody(g, team, cls);
+                        }
+                        arr[k] = bmp;
+                    }
+                    shipSprites[team][cls] = arr;
+                }
+            }
+
+            float[] twBase = { 8f, 10f, 12f, 15f, 18f, 22f, 27f, 33f, 40f, 48f };
+            twinkleSizes = new int[twBase.Length];
+            for (int i = 0; i < twBase.Length; i++) twinkleSizes[i] = Math.Max(4, (int)Math.Round(twBase[i] * Math.Max(0.6f, scale)));
+            twinkleSprites = new Bitmap[Art.ColorCount, Art.GlowLevels.Length, twBase.Length];
+            for (int c = 0; c < Art.ColorCount; c++)
+            {
+                for (int l = 0; l < Art.GlowLevels.Length; l++)
+                {
+                    for (int i = 0; i < twBase.Length; i++)
+                        twinkleSprites[c, l, i] = Art.MakeStarGlow(twinkleSizes[i], Art.GlowColor(c), Art.GlowLevels[l]);
+                }
+            }
+
+            float[] spBase = { 18f, 26f, 36f, 50f, 68f };
+            sparkleSizes = new int[spBase.Length];
+            sparkleSprites = new Bitmap[spBase.Length];
+            for (int i = 0; i < spBase.Length; i++)
+            {
+                sparkleSizes[i] = Math.Max(10, (int)Math.Round(spBase[i] * Math.Max(0.6f, scale)));
+                sparkleSprites[i] = Art.MakeSparkle(sparkleSizes[i]);
+            }
+
+            engineSprites = new Bitmap[2, ShipType.Count, 4];
+            Color eb = Color.FromArgb(150, 230, 255);
+            Color er = Color.FromArgb(255, 160, 80);
+            for (int team = 0; team < 2; team++)
+            {
+                Color ec = team == 0 ? eb : er;
+                for (int cls = 0; cls < ShipType.Count; cls++)
+                {
+                    engineSprites[team, cls, 0] = Art.MakeStarGlow(EngineSizes[cls], ec, 1.0f);
+                    engineSprites[team, cls, 1] = Art.MakeStarGlow(EngineSizes[cls], ec, 0.62f);
+                    engineSprites[team, cls, 2] = Art.MakeStarGlow(EngineWarpSizes[cls], ec, 1.0f);
+                    engineSprites[team, cls, 3] = Art.MakeStarGlow(EngineWarpSizes[cls], ec, 0.72f);
+                }
+            }
+
+            boltHeadSizes = new int[2, ShipType.Count];
+            boltHeadSprites = new Bitmap[2, ShipType.Count];
+            float[] bhB = { 38f, 56f, 98f };
+            float[] bhR = { 42f, 68f, 110f };
+            for (int team = 0; team < 2; team++)
+            {
+                for (int cls = 0; cls < ShipType.Count; cls++)
+                {
+                    boltHeadSizes[team, cls] = Math.Max(16, (int)Math.Round((team == 0 ? bhB[cls] : bhR[cls]) * scale));
+                    Color hc;
+                    if (team == 0) hc = cls == 0 ? Color.FromArgb(206, 246, 255) : (cls == 2 ? Color.FromArgb(160, 230, 255) : Color.FromArgb(178, 238, 255));
+                    else hc = cls == 0 ? Color.FromArgb(255, 208, 132) : (cls == 2 ? Color.FromArgb(255, 172, 84) : Color.FromArgb(255, 190, 110));
+                    boltHeadSprites[team, cls] = Art.MakeStarGlow(boltHeadSizes[team, cls], hc, 1.0f);
+                }
+            }
+        }
+
+        public Bitmap Ship(int team, int cls, float angleRad)
+        {
+            if (cls < 0) cls = 0;
+            if (cls > 2) cls = 2;
+            int n = shipAngleCounts[cls];
+            int idx = (int)Math.Round(angleRad * 57.29578f / shipAngleSteps[cls]);
+            idx %= n;
+            if (idx < 0) idx += n;
+            return shipSprites[team == 0 ? 0 : 1][cls][idx];
+        }
+
+        public Bitmap Twinkle(int colorIdx, int level, float targetPx, out int drawSize)
+        {
+            int best = 0;
+            float bd = 1e9f;
+            for (int i = 0; i < twinkleSizes.Length; i++)
+            {
+                float d = Math.Abs(twinkleSizes[i] - targetPx);
+                if (d < bd) { bd = d; best = i; }
+            }
+            drawSize = twinkleSizes[best];
+            if (colorIdx < 0) colorIdx = 0;
+            if (colorIdx >= Art.ColorCount) colorIdx = Art.ColorCount - 1;
+            if (level < 0) level = 0;
+            if (level >= Art.GlowLevels.Length) level = Art.GlowLevels.Length - 1;
+            return twinkleSprites[colorIdx, level, best];
+        }
+
+        public Bitmap Sparkle(float targetPx, out int drawSize)
+        {
+            int best = 0;
+            float bd = 1e9f;
+            for (int i = 0; i < sparkleSizes.Length; i++)
+            {
+                float d = Math.Abs(sparkleSizes[i] - targetPx);
+                if (d < bd) { bd = d; best = i; }
+            }
+            drawSize = sparkleSizes[best];
+            return sparkleSprites[best];
+        }
+
+        public Bitmap Engine(int team, int cls, bool warp, bool bright, out int drawSize)
+        {
+            if (cls < 0) cls = 0;
+            if (cls > 2) cls = 2;
+            drawSize = warp ? EngineWarpSizes[cls] : EngineSizes[cls];
+            return engineSprites[team == 0 ? 0 : 1, cls, (warp ? 2 : 0) + (bright ? 0 : 1)];
+        }
+
+        public Bitmap BoltHead(int team, int cls, out int drawSize)
+        {
+            int t = team == 0 ? 0 : 1;
+            if (cls < 0) cls = 0;
+            if (cls > 2) cls = 2;
+            drawSize = boltHeadSizes[t, cls];
+            return boltHeadSprites[t, cls];
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                if (shipSprites != null)
+                    for (int t = 0; t < 2; t++)
+                        for (int c = 0; c < ShipType.Count; c++)
+                            if (shipSprites[t] != null && shipSprites[t][c] != null)
+                                for (int k = 0; k < shipSprites[t][c].Length; k++)
+                                    if (shipSprites[t][c][k] != null) shipSprites[t][c][k].Dispose();
+                if (twinkleSprites != null)
+                    for (int c = 0; c < Art.ColorCount; c++)
+                        for (int l = 0; l < Art.GlowLevels.Length; l++)
+                            for (int i = 0; i < twinkleSizes.Length; i++)
+                                if (twinkleSprites[c, l, i] != null) twinkleSprites[c, l, i].Dispose();
+                if (sparkleSprites != null)
+                    for (int i = 0; i < sparkleSprites.Length; i++)
+                        if (sparkleSprites[i] != null) sparkleSprites[i].Dispose();
+                if (engineSprites != null)
+                    for (int t = 0; t < 2; t++)
+                        for (int c = 0; c < ShipType.Count; c++)
+                            for (int v = 0; v < 4; v++)
+                                if (engineSprites[t, c, v] != null) engineSprites[t, c, v].Dispose();
+                if (boltHeadSprites != null)
+                    for (int t = 0; t < 2; t++)
+                        for (int c = 0; c < ShipType.Count; c++)
+                            if (boltHeadSprites[t, c] != null) boltHeadSprites[t, c].Dispose();
+            }
+            catch { }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    //  SpaceArt: the deep-space backdrop (nebula, gas giant, moon, star field).
+    // -------------------------------------------------------------------------
+    static class SpaceArt
+    {
+        private static float U(int w, int h) { return Math.Min(w / 1440f, h / 860f); }
+        private static float PlanetX(int w) { return w * 0.842f; }
+        private static float PlanetY(int h) { return h * 0.775f; }
+        private static float PlanetR(int w, int h) { return 214f * U(w, h); }
+        private static float MoonX(int w) { return w * 0.118f; }
+        private static float MoonY(int h) { return h * 0.175f; }
+        private static float MoonR(int w, int h) { return 31f * U(w, h); }
+
+        public static Bitmap Build(int w, int h, int seed, List<TwinkleStar> twinkles)
+        {
+            Art.Warmup();
+            Random rnd = new Random(seed);
+            Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                DrawBase(g, w, h);
+                // paint the nebula at one third resolution, then upscale: this
+                // melts the individual soft blobs into organic cloud wisps.
+                int nw = Math.Max(160, w / 3);
+                int nh = Math.Max(100, h / 3);
+                using (Bitmap neb = new Bitmap(nw, nh, PixelFormat.Format32bppPArgb))
+                {
+                    using (Graphics ng = Graphics.FromImage(neb))
+                    {
+                        ng.SmoothingMode = SmoothingMode.AntiAlias;
+                        ng.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        ng.CompositingQuality = CompositingQuality.HighQuality;
+                        ng.Clear(Color.Transparent);
+                        Random nrnd = new Random(seed * 7 + 13);
+                        DrawNebula(ng, nw, nh, nrnd);
+                        DrawGalaxyBand(ng, nw, nh, nrnd);
+                    }
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(neb, 0, 0, w, h);
+                    g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                }
+                DrawPlanet(g, w, h, rnd);
+                DrawMoon(g, w, h, rnd);
+                DrawStars(g, w, h, rnd, twinkles);
+                DrawHeroStars(g, w, h, rnd);
+                ApplyVignette(g, w, h);
+            }
+            return bmp;
+        }
+
+        private static void ApplyVignette(Graphics g, int w, int h)
+        {
+            using (GraphicsPath p = new GraphicsPath())
+            {
+                p.AddRectangle(new Rectangle(0, 0, w, h));
+                using (PathGradientBrush pg = new PathGradientBrush(p))
+                {
+                    pg.CenterPoint = new PointF(w * 0.5f, h * 0.5f);
+                    pg.CenterColor = Color.FromArgb(0, 0, 0, 2);
+                    pg.SurroundColors = new Color[] { Color.FromArgb(158, 0, 0, 4) };
+                    pg.FocusScales = new PointF(0.48f, 0.48f);
+                    g.FillPath(pg, p);
+                }
+            }
+        }
+
+        private static void SoftBlob(Graphics g, float cx, float cy, float rx, float ry, Color color, int alpha)
+        {
+            if (rx <= 0.5f || ry <= 0.5f || alpha <= 0) return;
+            if (alpha > 255) alpha = 255;
+            using (GraphicsPath p = new GraphicsPath())
+            {
+                p.AddEllipse(cx - rx, cy - ry, rx * 2f, ry * 2f);
+                using (PathGradientBrush pg = new PathGradientBrush(p))
+                {
+                    pg.CenterColor = Color.FromArgb(alpha, color.R, color.G, color.B);
+                    pg.SurroundColors = new Color[] { Color.FromArgb(0, color.R, color.G, color.B) };
+                    g.FillPath(pg, p);
+                }
+            }
+        }
+
+        private static void DrawBase(Graphics g, int w, int h)
+        {
+            Rectangle rect = new Rectangle(0, 0, w, h);
+            using (LinearGradientBrush bg = new LinearGradientBrush(rect, Color.FromArgb(255, 1, 2, 7), Color.FromArgb(255, 7, 7, 21), 90f))
+            {
+                ColorBlend cb = new ColorBlend(3);
+                cb.Colors = new Color[] { Color.FromArgb(255, 1, 2, 7), Color.FromArgb(255, 3, 5, 16), Color.FromArgb(255, 7, 7, 21) };
+                cb.Positions = new float[] { 0f, 0.52f, 1f };
+                bg.InterpolationColors = cb;
+                g.FillRectangle(bg, rect);
+            }
+            SoftBlob(g, w * 0.42f, h * 0.48f, w * 0.55f, h * 0.62f, Color.FromArgb(255, 16, 28, 64), 18);
+        }
+
+        private static void Cloud(Graphics g, Random rnd, float cx, float cy, float rx, float ry, Color[] cols,
+            int count, int aMin, int aMax, float rMin, float rMax, float m, float aspectMin, float aspectMax)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                double ang = rnd.NextDouble() * Math.PI * 2.0;
+                double rad = Math.Sqrt(rnd.NextDouble());
+                float x = cx + (float)(Math.Cos(ang) * rad * rx);
+                float y = cy + (float)(Math.Sin(ang) * rad * ry);
+                float r = (rMin + (float)rnd.NextDouble() * (rMax - rMin)) * m;
+                Color c = cols[rnd.Next(cols.Length)];
+                int a = aMin + rnd.Next(aMax - aMin + 1);
+                SoftBlob(g, x, y, r * (0.9f + (float)rnd.NextDouble() * 0.5f),
+                    r * (aspectMin + (float)rnd.NextDouble() * (aspectMax - aspectMin)), c, a);
+            }
+        }
+
+        private static void DrawNebula(Graphics g, int w, int h, Random rnd)
+        {
+            float m = Math.Min(w, h);
+
+            // teal-cyan cloud upper left
+            Color[] teal = { Color.FromArgb(255, 26, 104, 134), Color.FromArgb(255, 30, 82, 146), Color.FromArgb(255, 18, 122, 112), Color.FromArgb(255, 44, 94, 152) };
+            Cloud(g, rnd, w * 0.20f, h * 0.35f, w * 0.32f, h * 0.27f, teal, 84, 4, 10, 0.025f, 0.095f, m, 0.42f, 0.95f);
+            CloudN(g, rnd, w, h, 0.22f, 0.34f, 0.13f, 0.12f,
+                new Color[] { Color.FromArgb(255, 62, 164, 190), Color.FromArgb(255, 70, 138, 208), Color.FromArgb(255, 92, 192, 200) }, 26, 7, 15, 0.012f, 0.038f, m);
+
+            // violet-magenta cloud upper centre
+            Color[] violet = { Color.FromArgb(255, 88, 42, 122), Color.FromArgb(255, 118, 46, 102), Color.FromArgb(255, 56, 36, 110), Color.FromArgb(255, 136, 54, 106) };
+            Cloud(g, rnd, w * 0.64f, h * 0.30f, w * 0.28f, h * 0.24f, violet, 78, 4, 9, 0.025f, 0.09f, m, 0.42f, 0.95f);
+            CloudN(g, rnd, w, h, 0.66f, 0.29f, 0.11f, 0.10f,
+                new Color[] { Color.FromArgb(255, 158, 82, 168), Color.FromArgb(255, 124, 70, 188), Color.FromArgb(255, 178, 90, 148) }, 22, 6, 14, 0.012f, 0.034f, m);
+
+            // deep blue haze lower left
+            Color[] blueDeep = { Color.FromArgb(255, 24, 52, 120), Color.FromArgb(255, 30, 42, 104), Color.FromArgb(255, 18, 66, 128) };
+            Cloud(g, rnd, w * 0.28f, h * 0.86f, w * 0.34f, h * 0.20f, blueDeep, 40, 3, 7, 0.035f, 0.10f, m, 0.45f, 0.9f);
+
+            // warm rose glow top right
+            Color[] rose = { Color.FromArgb(255, 120, 54, 74), Color.FromArgb(255, 100, 48, 100), Color.FromArgb(255, 136, 68, 60) };
+            Cloud(g, rnd, w * 0.90f, h * 0.20f, w * 0.16f, h * 0.15f, rose, 28, 3, 7, 0.03f, 0.08f, m, 0.45f, 0.9f);
+
+            // teal accent bottom-left corner
+            Color[] teal2 = { Color.FromArgb(255, 26, 110, 110), Color.FromArgb(255, 34, 92, 132) };
+            Cloud(g, rnd, w * 0.07f, h * 0.70f, w * 0.15f, h * 0.16f, teal2, 24, 3, 7, 0.03f, 0.08f, m, 0.5f, 0.95f);
+
+            // dark dust lanes carved through the clouds
+            Color[] dust = { Color.FromArgb(255, 3, 4, 11), Color.FromArgb(255, 4, 4, 13), Color.FromArgb(255, 5, 4, 12) };
+            Cloud(g, rnd, w * 0.28f, h * 0.42f, w * 0.15f, h * 0.16f, dust, 30, 5, 13, 0.02f, 0.07f, m, 0.35f, 0.8f);
+            Cloud(g, rnd, w * 0.68f, h * 0.24f, w * 0.10f, h * 0.10f, dust, 20, 4, 11, 0.018f, 0.055f, m, 0.35f, 0.8f);
+            Cloud(g, rnd, w * 0.48f, h * 0.50f, w * 0.20f, h * 0.10f, dust, 16, 4, 9, 0.02f, 0.06f, m, 0.25f, 0.6f);
+        }
+
+        private static void CloudN(Graphics g, Random rnd, int w, int h, float cxn, float cyn, float rxn, float ryn,
+            Color[] cols, int count, int aMin, int aMax, float rMin, float rMax, float m)
+        {
+            Cloud(g, rnd, w * cxn, h * cyn, w * rxn, h * ryn, cols, count, aMin, aMax, rMin, rMax, m, 0.55f, 1.0f);
+        }
+
+        private static void DrawGalaxyBand(Graphics g, int w, int h, Random rnd)
+        {
+            float m = Math.Min(w, h);
+            float x0 = w * 0.02f, y0 = h * 0.90f, x1 = w * 0.72f, y1 = h * 0.03f;
+            float dx = x1 - x0, dy = y1 - y0;
+            float len = (float)Math.Sqrt(dx * dx + dy * dy);
+            float nx = -dy / len, ny = dx / len;
+            float bandW = m * 0.12f;
+            Color[] bandCols = { Color.FromArgb(255, 58, 78, 146), Color.FromArgb(255, 82, 72, 148), Color.FromArgb(255, 48, 86, 140), Color.FromArgb(255, 92, 86, 160) };
+            for (int i = 0; i < 90; i++)
+            {
+                float t = (float)rnd.NextDouble();
+                float off = ((float)rnd.NextDouble() + (float)rnd.NextDouble() - 1f) * bandW;
+                float cx = x0 + dx * t + nx * off;
+                float cy = y0 + dy * t + ny * off;
+                float rad = (0.035f + (float)rnd.NextDouble() * 0.065f) * m;
+                Color c = bandCols[rnd.Next(bandCols.Length)];
+                SoftBlob(g, cx, cy, rad * (1.4f + (float)rnd.NextDouble() * 0.7f), rad * (0.7f + (float)rnd.NextDouble() * 0.4f), c, 3 + rnd.Next(6));
+            }
+            for (int i = 0; i < 26; i++)
+            {
+                float t = 0.08f + (float)rnd.NextDouble() * 0.84f;
+                float off = ((float)rnd.NextDouble() - 0.5f) * bandW * 0.5f;
+                float cx = x0 + dx * t + nx * off;
+                float cy = y0 + dy * t + ny * off;
+                float rad = (0.02f + (float)rnd.NextDouble() * 0.035f) * m;
+                SoftBlob(g, cx, cy, rad * 1.8f, rad, Color.FromArgb(255, 116, 130, 200), 5 + rnd.Next(6));
+            }
+            for (int i = 0; i < 26; i++)
+            {
+                float t = 0.12f + (float)rnd.NextDouble() * 0.76f;
+                float off = ((float)rnd.NextDouble() - 0.5f) * bandW * 0.5f;
+                float cx = x0 + dx * t + nx * off;
+                float cy = y0 + dy * t + ny * off;
+                float rad = (0.025f + (float)rnd.NextDouble() * 0.05f) * m;
+                SoftBlob(g, cx, cy, rad * 2.0f, rad * 0.8f, Color.FromArgb(255, 2, 3, 10), 7 + rnd.Next(9));
+            }
+        }
+
+        private static void RingArc(Graphics g, float cx, float cy, float rx, float ry, float tiltDeg, float a0, float a1, Pen pen)
+        {
+            int n = 96;
+            PointF[] pts = new PointF[n + 1];
+            float tilt = tiltDeg * (float)Math.PI / 180f;
+            float ct = (float)Math.Cos(tilt), st = (float)Math.Sin(tilt);
+            for (int i = 0; i <= n; i++)
+            {
+                float a = (a0 + (a1 - a0) * i / n) * (float)Math.PI / 180f;
+                float x = (float)Math.Cos(a) * rx;
+                float y = (float)Math.Sin(a) * ry;
+                pts[i] = new PointF(cx + x * ct - y * st, cy + x * st + y * ct);
+            }
+            g.DrawCurve(pen, pts, 0.5f);
+        }
+
+        private static void DrawRingHalf(Graphics g, float cx, float cy, float R, float tiltDeg, float a0, float a1, float u)
+        {
+            float[] rf = { 1.40f, 1.53f, 1.67f, 1.83f, 2.02f };
+            float[] rw = { 5.0f, 7.0f, 7.5f, 10.0f, 13.5f };
+            int[] ra = { 46, 92, 150, 82, 38 };
+            Color[] rc =
+            {
+                Color.FromArgb(255, 196, 220, 255),
+                Color.FromArgb(255, 236, 228, 206),
+                Color.FromArgb(255, 250, 244, 222),
+                Color.FromArgb(255, 224, 212, 188),
+                Color.FromArgb(255, 190, 204, 236)
+            };
+            for (int i = 0; i < rf.Length; i++)
+            {
+                float rx = R * rf[i];
+                float ry = rx * 0.30f;
+                float pw = Math.Max(1.2f, rw[i] * u);
+                using (Pen p = new Pen(Color.FromArgb(ra[i], rc[i].R, rc[i].G, rc[i].B), pw))
+                {
+                    p.StartCap = LineCap.Round;
+                    p.EndCap = LineCap.Round;
+                    RingArc(g, cx, cy, rx, ry, tiltDeg, a0, a1, p);
+                }
+            }
+        }
+
+        private static void SphereShade(Graphics g, float cx, float cy, float R, float lightAngleDeg, int alphaMin, int alphaMax)
+        {
+            int n = 72;
+            PointF[] pts = new PointF[n];
+            float[] angs = new float[n];
+            double twoPi = Math.PI * 2.0;
+            for (int i = 0; i < n; i++)
+            {
+                double a = twoPi * i / n;
+                angs[i] = (float)a;
+                pts[i] = new PointF(cx + (float)Math.Cos(a) * R, cy + (float)Math.Sin(a) * R);
+            }
+            GraphicsPath shp = new GraphicsPath();
+            shp.AddPolygon(pts);
+            using (shp)
+            {
+                try
+                {
+                    using (PathGradientBrush pg = new PathGradientBrush(shp))
+                    {
+                        pg.CenterPoint = new PointF(cx, cy);
+                        pg.CenterColor = Color.FromArgb(0, 1, 2, 8);
+                        Color[] sc = new Color[n];
+                        double la = lightAngleDeg * Math.PI / 180.0;
+                        for (int i = 0; i < n; i++)
+                        {
+                            double d = Math.Cos(angs[i] - la) * 0.5 + 0.5;
+                            int a = (int)(alphaMin + (alphaMax - alphaMin) * Math.Pow(d, 1.2));
+                            sc[i] = Color.FromArgb(a, 1, 2, 8);
+                        }
+                        pg.SurroundColors = sc;
+                        g.FillPath(pg, shp);
+                    }
+                }
+                catch
+                {
+                    using (LinearGradientBrush fb = new LinearGradientBrush(
+                        new PointF(cx - R * 0.7f, cy - R * 0.7f), new PointF(cx + R * 0.7f, cy + R * 0.7f),
+                        Color.FromArgb(0, 1, 2, 8), Color.FromArgb(alphaMax, 1, 2, 8)))
+                    {
+                        g.FillPath(fb, shp);
+                    }
+                }
+            }
+        }
+
+        private static void DrawPlanet(Graphics g, int w, int h, Random rnd)
+        {
+            float u = U(w, h);
+            float cx = PlanetX(w), cy = PlanetY(h), R = PlanetR(w, h);
+
+            SoftBlob(g, cx, cy, R * 2.2f, R * 2.2f, Color.FromArgb(255, 58, 108, 224), 26);
+            SoftBlob(g, cx, cy, R * 1.5f, R * 1.5f, Color.FromArgb(255, 108, 168, 255), 32);
+
+            // far half of the ring, behind the planet
+            DrawRingHalf(g, cx, cy, R, -17f, 180f, 360f, u);
+
+            GraphicsState st = g.Save();
+            using (GraphicsPath clip = new GraphicsPath())
+            {
+                clip.AddEllipse(cx - R, cy - R, R * 2f, R * 2f);
+                g.SetClip(clip, CombineMode.Intersect);
+
+                using (LinearGradientBrush baseB = new LinearGradientBrush(new PointF(cx - R, cy - R), new PointF(cx + R, cy + R),
+                    Color.FromArgb(255, 58, 88, 160), Color.FromArgb(255, 10, 16, 46)))
+                {
+                    g.FillRectangle(baseB, cx - R, cy - R, R * 2f, R * 2f);
+                }
+
+                Color[] bands = new Color[]
+                {
+                    Color.FromArgb(255, 124, 164, 236), Color.FromArgb(255, 72, 110, 196), Color.FromArgb(255, 148, 184, 242),
+                    Color.FromArgb(255, 52, 82, 158), Color.FromArgb(255, 100, 138, 216), Color.FromArgb(255, 170, 198, 246),
+                    Color.FromArgb(255, 58, 90, 168), Color.FromArgb(255, 88, 124, 202), Color.FromArgb(255, 36, 60, 126)
+                };
+                int bandCount = 24;
+                for (int i = 0; i < bandCount; i++)
+                {
+                    float t = i / (float)(bandCount - 1);
+                    float y = cy - R * 1.02f + t * R * 2.04f;
+                    float wav = (float)Math.Sin(t * 8.5f + 1.3f) * R * 0.045f;
+                    float rx = R * (3.0f + (float)rnd.NextDouble() * 1.8f);
+                    float ry = R * (0.035f + (float)rnd.NextDouble() * 0.085f);
+                    Color c = bands[(i * 3 + rnd.Next(3)) % bands.Length];
+                    int alpha = 58 + rnd.Next(98);
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(alpha, c.R, c.G, c.B)))
+                        g.FillEllipse(b, cx - rx + wav, y - ry, rx * 2f, ry * 2f);
+                }
+                for (int i = 0; i < 40; i++)
+                {
+                    float t = (float)rnd.NextDouble();
+                    float y = cy - R + t * R * 2f;
+                    float rx = R * (2.6f + (float)rnd.NextDouble() * 2.2f);
+                    float ry = R * (0.006f + (float)rnd.NextDouble() * 0.020f);
+                    bool light = rnd.Next(100) < 62;
+                    Color c = light ? Color.FromArgb(255, 214, 232, 255) : Color.FromArgb(255, 16, 28, 70);
+                    int alpha = light ? (26 + rnd.Next(54)) : (24 + rnd.Next(50));
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(alpha, c.R, c.G, c.B)))
+                        g.FillEllipse(b, cx - rx, y - ry, rx * 2f, ry * 2f);
+                }
+
+                // a soft storm swirl, kept low contrast
+                using (SolidBrush storm = new SolidBrush(Color.FromArgb(52, 196, 220, 255)))
+                    g.FillEllipse(storm, cx - R * 0.62f, cy + R * 0.10f, R * 0.46f, R * 0.15f);
+                using (SolidBrush storm2 = new SolidBrush(Color.FromArgb(58, 52, 84, 160)))
+                    g.FillEllipse(storm2, cx - R * 0.54f, cy + R * 0.135f, R * 0.28f, R * 0.085f);
+                using (SolidBrush storm3 = new SolidBrush(Color.FromArgb(50, 190, 214, 255)))
+                    g.FillEllipse(storm3, cx - R * 0.48f, cy + R * 0.155f, R * 0.15f, R * 0.045f);
+
+                SphereShade(g, cx, cy, R * 1.03f, 228f, 26, 250);
+                // deep night side
+                using (LinearGradientBrush night = new LinearGradientBrush(
+                    new PointF(cx - R * 0.15f, cy - R * 0.15f), new PointF(cx + R * 0.95f, cy + R * 0.95f),
+                    Color.FromArgb(0, 2, 4, 14), Color.FromArgb(132, 2, 4, 14)))
+                {
+                    g.FillRectangle(night, cx - R, cy - R, R * 2f, R * 2f);
+                }
+                SoftBlob(g, cx - R * 0.50f, cy - R * 0.54f, R * 0.42f, R * 0.38f, Color.FromArgb(255, 210, 235, 255), 20);
+            }
+            g.Restore(st);
+
+            // crisp rim light on the upper-left limb
+            using (Pen rimGlow = new Pen(Color.FromArgb(44, 120, 184, 255), Math.Max(3f, 8f * u)))
+            {
+                rimGlow.StartCap = LineCap.Round;
+                rimGlow.EndCap = LineCap.Round;
+                g.DrawArc(rimGlow, cx - R + 2f * u, cy - R + 2f * u, (R - 2f * u) * 2f, (R - 2f * u) * 2f, 168f, 118f);
+            }
+            using (Pen rim = new Pen(Color.FromArgb(192, 220, 244, 255), Math.Max(1.2f, 2.0f * u)))
+            {
+                rim.StartCap = LineCap.Round;
+                rim.EndCap = LineCap.Round;
+                g.DrawArc(rim, cx - R + 1.2f * u, cy - R + 1.2f * u, (R - 1.2f * u) * 2f, (R - 1.2f * u) * 2f, 172f, 112f);
+            }
+
+            // near half of the ring, in front of the planet
+            DrawRingHalf(g, cx, cy, R, -17f, 0f, 180f, u);
+        }
+
+        private static void DrawMoon(Graphics g, int w, int h, Random rnd)
+        {
+            float u = U(w, h);
+            float cx = MoonX(w), cy = MoonY(h), R = MoonR(w, h);
+            SoftBlob(g, cx, cy, R * 3.6f, R * 3.6f, Color.FromArgb(255, 110, 140, 195), 18);
+
+            GraphicsState st = g.Save();
+            using (GraphicsPath clip = new GraphicsPath())
+            {
+                clip.AddEllipse(cx - R, cy - R, R * 2f, R * 2f);
+                g.SetClip(clip, CombineMode.Intersect);
+                using (LinearGradientBrush b = new LinearGradientBrush(new PointF(cx - R, cy - R), new PointF(cx + R, cy + R),
+                    Color.FromArgb(255, 198, 208, 226), Color.FromArgb(255, 48, 58, 84)))
+                {
+                    g.FillRectangle(b, cx - R, cy - R, R * 2f, R * 2f);
+                }
+                for (int i = 0; i < 9; i++)
+                {
+                    float ang = (float)(rnd.NextDouble() * Math.PI * 2);
+                    float rad = (float)Math.Sqrt(rnd.NextDouble()) * R * 0.72f;
+                    float cr = R * (0.07f + (float)rnd.NextDouble() * 0.17f);
+                    float x = cx + (float)Math.Cos(ang) * rad;
+                    float y = cy + (float)Math.Sin(ang) * rad;
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(50 + rnd.Next(45), 26, 34, 54)))
+                        g.FillEllipse(sb, x - cr, y - cr, cr * 2f, cr * 2f);
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(45, 230, 236, 246)))
+                        g.FillEllipse(sb, x - cr * 0.8f, y - cr * 1.0f, cr * 1.3f, cr * 1.0f);
+                }
+                SphereShade(g, cx, cy, R * 1.02f, 225f, 26, 238);
+                SoftBlob(g, cx - R * 0.45f, cy - R * 0.48f, R * 0.6f, R * 0.55f, Color.FromArgb(255, 240, 245, 255), 42);
+            }
+            g.Restore(st);
+
+            using (Pen rim = new Pen(Color.FromArgb(150, 220, 234, 255), Math.Max(1f, 1.4f * u)))
+            {
+                rim.StartCap = LineCap.Round;
+                rim.EndCap = LineCap.Round;
+                g.DrawArc(rim, cx - R + 1f * u, cy - R + 1f * u, (R - 1f * u) * 2f, (R - 1f * u) * 2f, 174f, 112f);
+            }
+        }
+
+        private static void DrawStars(Graphics g, int w, int h, Random rnd, List<TwinkleStar> twinkles)
+        {
+            float u = U(w, h);
+            float pcx = PlanetX(w), pcy = PlanetY(h), pr = PlanetR(w, h) * 1.06f;
+            float mcx = MoonX(w), mcy = MoonY(h), mr = MoonR(w, h) * 1.25f;
+            Color[] starCols = new Color[]
+            {
+                Color.FromArgb(255, 248, 250, 255),
+                Color.FromArgb(255, 184, 214, 255),
+                Color.FromArgb(255, 255, 232, 198),
+                Color.FromArgb(255, 196, 240, 255),
+                Color.FromArgb(255, 220, 210, 255)
+            };
+            int count = (int)(w * h / 900f);
+            for (int i = 0; i < count; i++)
+            {
+                float x = (float)rnd.NextDouble() * w;
+                float y = (float)rnd.NextDouble() * h;
+                float dx = x - pcx, dy = y - pcy;
+                if (dx * dx + dy * dy < pr * pr) continue;
+                dx = x - mcx; dy = y - mcy;
+                if (dx * dx + dy * dy < mr * mr) continue;
+                float rr = (float)Math.Pow(rnd.NextDouble(), 2.0) * 1.7f + 0.45f;
+                float r = Math.Max(0.55f, rr * u);
+                Color c = starCols[rnd.Next(starCols.Length)];
+                int a = 36 + (int)(Math.Pow(rnd.NextDouble(), 1.7) * 205.0);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(a, c.R, c.G, c.B)))
+                    g.FillEllipse(b, x - r, y - r, r * 2f, r * 2f);
+                if (a > 214 && rnd.Next(100) < 24)
+                {
+                    float gs = (9f + (float)rnd.NextDouble() * 14f) * u;
+                    g.DrawImage(Art.Glow(Art.White, 2), x - gs * 0.5f, y - gs * 0.5f, gs, gs);
+                }
+            }
+
+            // dense little stars along the galactic band
+            float x0 = w * 0.02f, y0 = h * 0.90f, x1 = w * 0.72f, y1 = h * 0.03f;
+            float dxb = x1 - x0, dyb = y1 - y0;
+            float len = (float)Math.Sqrt(dxb * dxb + dyb * dyb);
+            float nx = -dyb / len, ny = dxb / len;
+            float bandW = Math.Min(w, h) * 0.11f;
+            int bandCount = (int)(w * h / 4200f);
+            for (int i = 0; i < bandCount; i++)
+            {
+                float t = (float)rnd.NextDouble();
+                float off = ((float)rnd.NextDouble() + (float)rnd.NextDouble() - 1f) * bandW;
+                float x = x0 + dxb * t + nx * off;
+                float y = y0 + dyb * t + ny * off;
+                if (x < 0f || x > w || y < 0f || y > h) continue;
+                float dx = x - pcx, dy = y - pcy;
+                if (dx * dx + dy * dy < pr * pr) continue;
+                float r = Math.Max(0.45f, (0.45f + (float)rnd.NextDouble() * 0.9f) * u);
+                Color c = starCols[rnd.Next(starCols.Length)];
+                int a = 40 + rnd.Next(140);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(a, c.R, c.G, c.B)))
+                    g.FillEllipse(b, x - r, y - r, r * 2f, r * 2f);
+            }
+
+            if (twinkles != null)
+            {
+                float pr2 = pr + 24f * u;
+                for (int i = 0; i < 64; i++)
+                {
+                    float x = (float)rnd.NextDouble() * w;
+                    float y = (float)rnd.NextDouble() * h;
+                    float dx = x - pcx, dy = y - pcy;
+                    if (dx * dx + dy * dy < pr2 * pr2) continue;
+                    dx = x - mcx; dy = y - mcy;
+                    if (dx * dx + dy * dy < mr * mr) continue;
+                    TwinkleStar ts = new TwinkleStar();
+                    ts.X = x; ts.Y = y;
+                    ts.Size = (0.75f + (float)rnd.NextDouble() * 0.9f) * Math.Max(0.6f, u);
+                    ts.Speed = 0.6f + (float)rnd.NextDouble() * 2.2f;
+                    ts.Phase = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                    int roll = rnd.Next(100);
+                    if (roll < 68) ts.ColorIdx = Art.White;
+                    else if (roll < 82) ts.ColorIdx = Art.Blue;
+                    else if (roll < 93) ts.ColorIdx = Art.Cyan;
+                    else ts.ColorIdx = Art.Yellow;
+                    twinkles.Add(ts);
+                }
+            }
+        }
+
+        private static void DrawHeroStars(Graphics g, int w, int h, Random rnd)
+        {
+            float u = U(w, h);
+            float pcx = PlanetX(w), pcy = PlanetY(h), pr = PlanetR(w, h) * 1.15f;
+            float mcx = MoonX(w), mcy = MoonY(h), mr = MoonR(w, h) * 1.6f;
+            int made = 0, tries = 0;
+            while (made < 7 && tries < 60)
+            {
+                tries++;
+                float x = (float)rnd.NextDouble() * w;
+                float y = (float)rnd.NextDouble() * h;
+                float dx = x - pcx, dy = y - pcy;
+                if (dx * dx + dy * dy < pr * pr) continue;
+                dx = x - mcx; dy = y - mcy;
+                if (dx * dx + dy * dy < mr * mr) continue;
+                float size = (20f + (float)rnd.NextDouble() * 24f) * u;
+                int ci = rnd.Next(100) < 70 ? Art.White : (rnd.Next(100) < 60 ? Art.Blue : Art.Yellow);
+                g.DrawImage(Art.Glow(ci, 4), x - size * 1.3f, y - size * 1.3f, size * 2.6f, size * 2.6f);
+                float sp = size * (1.0f + (float)rnd.NextDouble() * 0.8f);
+                g.DrawImage(Art.Sparkle(), x - sp * 0.5f, y - sp * 0.5f, sp, sp);
+                made++;
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    //  Scene data
+    // -------------------------------------------------------------------------
+    class TwinkleStar
+    {
+        public float X, Y, Size, Speed, Phase;
+        public int ColorIdx;
+    }
+
+    class TrailPoint
+    {
+        public float X, Y, Age;
+    }
+
+    class Ship
+    {
+        public int Team;
+        public int Type;               // ShipType.Light / Fighter / Heavy
+        public float X, Y, Angle, Speed, AngVel, Bank;
+        public float HP, MaxHP;
+        public bool Alive;
+        public float Respawn, Invuln, FireTimer, HitFlash, Shield, SpawnFlash;
+        public float Retarget;
+        public Ship Target;
+        public float Seed, Phase;
+        public float TrailTimer, EngineTimer;
+        public int Volt;
+        public float WarpAngle, WarpSpeed;
+        public readonly List<TrailPoint> Trail = new List<TrailPoint>();
+    }
+
+    class Bolt
+    {
+        public float X, Y, VX, VY, Life, Length, Thickness;
+        public int Team, Damage, ShipClass;
+    }
+
+    class Particle
+    {
+        public int Kind;       // 0 = glow sprite, 1 = spark streak, 2 = debris shard, 3 = fireball bloom
+        public int ColorIdx;
+        public float X, Y, VX, VY, Life, MaxLife, Size, EndSize, Drag, Rot, RotV, Len;
+    }
+
+    class Ring
+    {
+        public float X, Y, R0, R1, Life, MaxLife, Width;
+        public int ColorIdx;
+    }
+
+    class Streak
+    {
+        public float Angle, Dist, Speed, Width;
+        public int ColorIdx;
+    }
+
+    // -------------------------------------------------------------------------
+    //  Scene: simulation + rendering of the AI dogfight.
+    // -------------------------------------------------------------------------
+    sealed class Scene : IDisposable
+    {
+        // ---- per-class tuning (index = ShipType) ----------------------------
+        private static readonly float[] ClassSizeK = { 0.78f, 1.00f, 1.44f };
+        private static readonly float[] ClassHP = { 55f, 100f, 190f };
+        private static readonly float[] ClassRadius = { 13f, 17f, 25f };
+        // Pacing pass (task-6): speeds, turn rates and weapons are roughly 35-45%
+        // slower than the first cut so the dogfight reads as graceful, not frantic.
+        private static readonly float[] ClassSpeedNear = { 180f, 108f, 58f };
+        private static readonly float[] ClassSpeedFar = { 42f, 68f, 30f };
+        private static readonly float[] ClassTurn = { 2.45f, 1.90f, 0.98f };
+        private static readonly float[] ClassTrailLife = { 0.44f, 0.58f, 0.82f };
+        private static readonly float[] ClassTrailWidth = { 0.74f, 1.00f, 1.36f };
+        private static readonly int[] ClassTrailPoints = { 32, 44, 52 };
+
+        public readonly int W, H;
+        public readonly float Scale, Unit;
+        public readonly Bitmap Backdrop;
+        public readonly ArtPack Pack;
+        public readonly List<TwinkleStar> Twinkles = new List<TwinkleStar>();
+        public readonly List<Ship> Ships = new List<Ship>();
+        public readonly List<Bolt> Bolts = new List<Bolt>();
+        public readonly List<Particle> Particles = new List<Particle>();
+        public readonly List<Ring> Rings = new List<Ring>();
+        public readonly List<Streak> Streaks = new List<Streak>();
+
+        private readonly Random rnd;
+
+        public float Time;
+        public bool Hyperspace;
+        public float HyperTime;
+        public float HyperDuration = 1.16f;
+        public float LastExplosion = -100f;
+        public float PrevExplosion = -100f;
+        public float LastHit = -100f;
+        public float ExplosionX, ExplosionY;
+        public int ShotsFired, Hits, BlueLost, RedLost;
+        public int BlueShots, RedShots, BlueHits, RedHits;
+        public float BlueDamage, RedDamage;
+
+        public Scene(int w, int h, int seed)
+        {
+            W = Math.Max(120, w);
+            H = Math.Max(120, h);
+            Scale = Math.Min(W / 1440f, H / 860f);
+            if (Scale < 0.5f) Scale = 0.5f;
+            if (Scale > 2.4f) Scale = 2.4f;
+            Unit = Math.Min(W / 1440f, H / 860f);
+            rnd = new Random(seed);
+            Art.Warmup();
+            // 16px overscan keeps the backdrop safe for 1:1 blits
+            Backdrop = SpaceArt.Build(W + 32, H + 32, seed * 31 + 7, Twinkles);
+            for (int i = 0; i < Twinkles.Count; i++)
+            {
+                Twinkles[i].X -= 16f;
+                Twinkles[i].Y -= 16f;
+            }
+            Pack = new ArtPack(Scale);
+            SpawnFleets();
+        }
+
+        public int AliveBlue
+        {
+            get
+            {
+                int c = 0;
+                for (int i = 0; i < Ships.Count; i++) if (Ships[i].Alive && Ships[i].Team == 0) c++;
+                return c;
+            }
+        }
+
+        public int AliveRed
+        {
+            get
+            {
+                int c = 0;
+                for (int i = 0; i < Ships.Count; i++) if (Ships[i].Alive && Ships[i].Team == 1) c++;
+                return c;
+            }
+        }
+
+        public void Dispose()
+        {
+            try { if (Backdrop != null) Backdrop.Dispose(); } catch { }
+            try { if (Pack != null) Pack.Dispose(); } catch { }
+        }
+
+        private static float Clamp(float v, float a, float b)
+        {
+            if (v < a) return a;
+            if (v > b) return b;
+            return v;
+        }
+
+        private static float WrapAngle(float a)
+        {
+            while (a > (float)Math.PI) a -= (float)(Math.PI * 2.0);
+            while (a < -(float)Math.PI) a += (float)(Math.PI * 2.0);
+            return a;
+        }
+
+        // ---- spawning -------------------------------------------------------
+
+        private void SpawnFleets()
+        {
+            float S = Scale;
+            // 4 interceptors, 3 fighters, 2 heavy gunships per faction
+            int[] roster =
+            {
+                ShipType.Light, ShipType.Light, ShipType.Light, ShipType.Light,
+                ShipType.Fighter, ShipType.Fighter, ShipType.Fighter,
+                ShipType.Heavy, ShipType.Heavy
+            };
+            for (int team = 0; team < 2; team++)
+            {
+                for (int i = 0; i < roster.Length; i++)
+                {
+                    int type = roster[i];
+                    Ship s = new Ship();
+                    s.Team = team;
+                    s.Type = type;
+                    s.MaxHP = ClassHP[type];
+                    s.HP = ClassHP[type];
+                    s.Alive = true;
+                    s.Seed = (float)rnd.NextDouble() * 100f;
+                    s.Phase = (float)rnd.NextDouble() * 6.28f;
+                    s.Invuln = 0.9f;
+
+                    float margin = 56f * S;
+                    float minX, maxX, minY, maxY;
+                    if (team == 0)
+                    {
+                        if (type == ShipType.Heavy) { minX = W * 0.045f; maxX = W * 0.14f; }
+                        else if (type == ShipType.Fighter) { minX = W * 0.13f; maxX = W * 0.25f; }
+                        else { minX = W * 0.23f; maxX = W * 0.35f; }
+                    }
+                    else
+                    {
+                        if (type == ShipType.Heavy) { minX = W * 0.86f; maxX = W * 0.955f; }
+                        else if (type == ShipType.Fighter) { minX = W * 0.75f; maxX = W * 0.87f; }
+                        else { minX = W * 0.65f; maxX = W * 0.77f; }
+                    }
+                    minY = H * 0.10f;
+                    maxY = H * 0.90f;
+                    if (minX < margin) minX = margin;
+                    if (maxX > W - margin) maxX = W - margin;
+                    if (minY < margin) minY = margin;
+                    if (maxY > H - margin) maxY = H - margin;
+
+                    float bx = minX + (maxX - minX) * 0.5f;
+                    float by = minY + (maxY - minY) * 0.5f;
+                    float best = -1f;
+                    float want = (type == ShipType.Heavy ? 128f : (type == ShipType.Fighter ? 96f : 80f)) * S;
+                    for (int attempt = 0; attempt < 28; attempt++)
+                    {
+                        float x = minX + (float)rnd.NextDouble() * (maxX - minX);
+                        float y = minY + (float)rnd.NextDouble() * (maxY - minY);
+                        float minD = 1e9f;
+                        for (int k = 0; k < Ships.Count; k++)
+                        {
+                            Ship o = Ships[k];
+                            float ddx = o.X - x, ddy = o.Y - y;
+                            float d = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                            if (d < minD) minD = d;
+                        }
+                        if (minD > best) { best = minD; bx = x; by = y; }
+                        if (minD > want) break;
+                    }
+                    s.X = bx;
+                    s.Y = by;
+
+                    float tx = W * (0.44f + 0.12f * (float)rnd.NextDouble());
+                    float ty = H * (0.24f + 0.52f * (float)rnd.NextDouble());
+                    s.Angle = (float)Math.Atan2(ty - s.Y, tx - s.X) + ((float)rnd.NextDouble() - 0.5f) * 0.42f;
+                    if (type == ShipType.Heavy) s.Speed = (ClassSpeedNear[type] + 18f + (float)rnd.NextDouble() * 22f) * S;
+                    else if (type == ShipType.Light) s.Speed = (ClassSpeedNear[type] + (float)rnd.NextDouble() * 34f) * S;
+                    else s.Speed = (ClassSpeedNear[type] + (float)rnd.NextDouble() * 55f) * S;
+                    s.FireTimer = type == ShipType.Light ? 0.50f + (float)rnd.NextDouble() * 0.75f
+                        : (type == ShipType.Heavy ? 1.25f + (float)rnd.NextDouble() * 1.15f : 0.72f + (float)rnd.NextDouble() * 1.05f);
+                    s.EngineTimer = (float)rnd.NextDouble() * 0.08f;
+                    Ships.Add(s);
+                    SpawnFx(s);
+                }
+            }
+        }
+
+        private void Respawn(Ship s)
+        {
+            float S = Scale;
+            float bestX = W * 0.5f, bestY = H * 0.5f;
+            float bestScore = -1f;
+            for (int attempt = 0; attempt < 14; attempt++)
+            {
+                int side = rnd.Next(4);
+                float margin = 46f * S;
+                float x, y;
+                if (side == 0) { x = margin + (float)rnd.NextDouble() * (W - margin * 2f); y = margin + 12f * S; }
+                else if (side == 1) { x = W - margin - 12f * S; y = margin + (float)rnd.NextDouble() * (H - margin * 2f); }
+                else if (side == 2) { x = margin + (float)rnd.NextDouble() * (W - margin * 2f); y = H - margin - 12f * S; }
+                else { x = margin + 12f * S; y = margin + (float)rnd.NextDouble() * (H - margin * 2f); }
+                float minD = 1e9f;
+                for (int i = 0; i < Ships.Count; i++)
+                {
+                    Ship o = Ships[i];
+                    if (o == s || !o.Alive || o.Team == s.Team) continue;
+                    float ddx = o.X - x, ddy = o.Y - y;
+                    float d = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                    if (d < minD) minD = d;
+                }
+                if (minD > bestScore) { bestScore = minD; bestX = x; bestY = y; }
+            }
+            s.X = bestX;
+            s.Y = bestY;
+            float ax = W * 0.5f - s.X, ay = H * 0.5f - s.Y;
+            s.Angle = (float)Math.Atan2(ay, ax) + ((float)rnd.NextDouble() - 0.5f) * 0.5f;
+            s.Speed = (s.Type == ShipType.Heavy ? 112f : (s.Type == ShipType.Light ? 290f : 190f)) * S;
+            s.AngVel = 0f;
+            s.Bank = 0f;
+            s.HP = s.MaxHP;
+            s.Alive = true;
+            s.Invuln = 1.0f;
+            s.FireTimer = s.Type == ShipType.Heavy ? 1.25f : 0.6f;
+            s.Retarget = 0f;
+            s.Target = null;
+            s.HitFlash = 0f;
+            s.Shield = 0f;
+            s.SpawnFlash = 1f;
+            s.Volt = 0;
+            s.Trail.Clear();
+            s.TrailTimer = 0f;
+            s.EngineTimer = 0f;
+            SpawnFx(s);
+        }
+
+        private void SpawnFx(Ship s)
+        {
+            float S = Scale;
+            float K = ClassSizeK[s.Type];
+            int ci = s.Team == 0 ? Art.Cyan : Art.Orange;
+            AddRing(s.X, s.Y, 8f * S, (52f + 14f * s.Type) * S, 0.75f, ci, (2.0f + 0.5f * s.Type) * S);
+            AddRing(s.X, s.Y, 4f * S, (34f + 9f * s.Type) * S, 0.48f, Art.White, 1.9f * S);
+            AddGlow(s.X, s.Y, 0f, 0f, 0.48f, 32f * S * K, 108f * S * K, ci, 0f);
+            int sparks = 8 + s.Type * 3;
+            for (int i = 0; i < sparks; i++)
+            {
+                float ang = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                float sp = (38f + (float)rnd.NextDouble() * 150f) * S;
+                AddSpark(s.X, s.Y, (float)Math.Cos(ang) * sp, (float)Math.Sin(ang) * sp,
+                    0.36f + (float)rnd.NextDouble() * 0.50f, 1.6f * S, i % 2 == 0 ? Art.White : ci, 2.4f);
+            }
+        }
+
+        // ---- effect helpers --------------------------------------------------
+
+        private Particle AddGlow(float x, float y, float vx, float vy, float life, float size, float endSize, int colorIdx, float drag)
+        {
+            if (Particles.Count >= 1000) return null;
+            Particle p = new Particle();
+            p.Kind = 0;
+            p.ColorIdx = colorIdx;
+            p.X = x; p.Y = y; p.VX = vx; p.VY = vy;
+            p.Life = life; p.MaxLife = life;
+            p.Size = size; p.EndSize = endSize;
+            p.Drag = drag;
+            Particles.Add(p);
+            return p;
+        }
+
+        private Particle AddSpark(float x, float y, float vx, float vy, float life, float width, int colorIdx, float drag)
+        {
+            if (Particles.Count >= 1000) return null;
+            Particle p = new Particle();
+            p.Kind = 1;
+            p.ColorIdx = colorIdx;
+            p.X = x; p.Y = y; p.VX = vx; p.VY = vy;
+            p.Life = life; p.MaxLife = life;
+            p.Size = width;
+            p.Drag = drag;
+            Particles.Add(p);
+            return p;
+        }
+
+        private Particle AddBloom(float x, float y, float vx, float vy, float life, float size, float endSize, int colorIdx)
+        {
+            if (Particles.Count >= 1000) return null;
+            Particle p = new Particle();
+            p.Kind = 3;
+            p.ColorIdx = colorIdx;
+            p.X = x; p.Y = y; p.VX = vx; p.VY = vy;
+            p.Life = life; p.MaxLife = life;
+            p.Size = size; p.EndSize = endSize;
+            p.Drag = 0f;
+            Particles.Add(p);
+            return p;
+        }
+
+        private Particle AddDebris(float x, float y, float vx, float vy, float life, float len, float width, int colorIdx, float drag, float rot, float rotV)
+        {
+            if (Particles.Count >= 1000) return null;
+            Particle p = new Particle();
+            p.Kind = 2;
+            p.ColorIdx = colorIdx;
+            p.X = x; p.Y = y; p.VX = vx; p.VY = vy;
+            p.Life = life; p.MaxLife = life;
+            p.Size = width;
+            p.Len = len;
+            p.Drag = drag;
+            p.Rot = rot;
+            p.RotV = rotV;
+            Particles.Add(p);
+            return p;
+        }
+
+        private void AddRing(float x, float y, float r0, float r1, float life, int colorIdx, float width)
+        {
+            if (Rings.Count >= 90) return;
+            Ring r = new Ring();
+            r.X = x; r.Y = y;
+            r.R0 = r0; r.R1 = r1;
+            r.Life = life; r.MaxLife = life;
+            r.ColorIdx = colorIdx;
+            r.Width = width;
+            Rings.Add(r);
+        }
+
+        private void SpawnEngineSpark(Ship s)
+        {
+            float S = Scale;
+            float f = Pack.ShipFactors[s.Type];
+            float cs = (float)Math.Cos(s.Angle), sn = (float)Math.Sin(s.Angle);
+            float[] eng = Art.EngineAnchors(s.Team, s.Type);
+            int e = rnd.Next(eng.Length / 2);
+            float lx = eng[e * 2], ly = eng[e * 2 + 1];
+            float ex = s.X + (lx * cs - ly * sn) * f;
+            float ey = s.Y + (lx * sn + ly * cs) * f;
+            float back = s.Speed * 0.22f;
+            float jx = ((float)rnd.NextDouble() - 0.5f) * 26f * S;
+            float jy = ((float)rnd.NextDouble() - 0.5f) * 26f * S;
+            float vx = -cs * back + jx;
+            float vy = -sn * back + jy;
+            int ci;
+            if (s.Team == 0) ci = rnd.Next(3) == 0 ? Art.White : Art.Cyan;
+            else ci = rnd.Next(3) == 0 ? Art.Yellow : Art.Orange;
+            float size = (5f + (float)rnd.NextDouble() * 4.5f) * S * (0.67f + 0.33f * s.Type);
+            AddGlow(ex + ((float)rnd.NextDouble() - 0.5f) * 4f * S, ey + ((float)rnd.NextDouble() - 0.5f) * 4f * S,
+                vx, vy, 0.34f + (float)rnd.NextDouble() * 0.30f, size, 1.2f * S, ci, 1.6f);
+        }
+
+        private void SpawnImpact(Ship s, float hx, float hy, int shooterTeam)
+        {
+            float S = Scale;
+            int glowIdx = shooterTeam == 0 ? Art.Cyan : Art.Orange;
+            int lightIdx = shooterTeam == 0 ? Art.White : Art.Yellow;
+            AddGlow(hx, hy, 0f, 0f, 0.20f, 16f * S, 56f * S, Art.White, 0f);
+            AddGlow(hx, hy, 0f, 0f, 0.34f, 20f * S, 68f * S, glowIdx, 0f);
+            AddGlow(hx, hy, 0f, 0f, 0.50f, 14f * S, 48f * S, lightIdx, 0f);
+            for (int i = 0; i < 10; i++)
+            {
+                float ang = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                float sp = (38f + (float)rnd.NextDouble() * 180f) * S;
+                int ci = i % 3 == 0 ? Art.White : (i % 3 == 1 ? Art.Yellow : Art.Orange);
+                AddSpark(hx, hy, (float)Math.Cos(ang) * sp, (float)Math.Sin(ang) * sp,
+                    0.30f + (float)rnd.NextDouble() * 0.50f, (1.3f + (float)rnd.NextDouble() * 1.0f) * S, ci, 2.6f);
+            }
+            float fill = (ClassRadius[s.Type] * 1.7f + 14f) * S;
+            AddRing(s.X, s.Y, 18f * S, fill + 8f * S, 0.32f, lightIdx, 2.0f * S);
+            AddRing(s.X, s.Y, 13f * S, fill, 0.24f, glowIdx, 1.4f * S);
+        }
+
+        // Heavy cannon impact: a real blast plus a shock ring. Nearby enemies
+        // are also caught by the splash damage in ApplyHit.
+        private void SpawnHeavyImpact(Ship s, float hx, float hy, int shooterTeam)
+        {
+            float S = Scale;
+            int glowIdx = shooterTeam == 0 ? Art.Cyan : Art.Orange;
+            int lightIdx = shooterTeam == 0 ? Art.White : Art.Yellow;
+            AddBloom(hx, hy, 0f, 0f, 0.32f, 34f * S, 136f * S, Art.White);
+            AddBloom(hx, hy, 0f, 0f, 0.48f, 26f * S, 116f * S, Art.Yellow);
+            AddBloom(hx, hy, 0f, 0f, 0.68f, 20f * S, 100f * S, glowIdx);
+            AddGlow(hx, hy, 0f, 0f, 0.24f, 30f * S, 100f * S, Art.White, 0f);
+            AddGlow(hx, hy, 0f, 0f, 0.38f, 34f * S, 116f * S, glowIdx, 0f);
+            for (int i = 0; i < 24; i++)
+            {
+                float ang = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                float sp = (55f + (float)rnd.NextDouble() * 320f) * S;
+                int ci = i % 3 == 0 ? Art.White : (i % 3 == 1 ? Art.Yellow : Art.Orange);
+                AddSpark(hx, hy, (float)Math.Cos(ang) * sp, (float)Math.Sin(ang) * sp,
+                    0.36f + (float)rnd.NextDouble() * 0.75f, (1.4f + (float)rnd.NextDouble() * 1.3f) * S, ci, 2.4f);
+            }
+            AddRing(hx, hy, 12f * S, 88f * S, 0.48f, Art.White, 2.8f * S);
+            AddRing(hx, hy, 8f * S, 132f * S, 0.66f, Art.Yellow, 2.2f * S);
+            AddRing(s.X, s.Y, (ClassRadius[s.Type] + 14f) * S, (ClassRadius[s.Type] + 64f) * S, 0.45f, lightIdx, 2.0f * S);
+            AddRing(s.X, s.Y, (ClassRadius[s.Type] + 6f) * S, (ClassRadius[s.Type] + 44f) * S, 0.32f, glowIdx, 1.4f * S);
+        }
+
+        private void Explode(Ship s)
+        {
+            float S = Scale;
+            float x = s.X, y = s.Y;
+            float K = ClassSizeK[s.Type];
+            int teamGlow = s.Team == 0 ? Art.Cyan : Art.Orange;
+            PrevExplosion = LastExplosion;
+            LastExplosion = Time;
+            ExplosionX = x;
+            ExplosionY = y;
+
+            // central fireball, scaled by hull size
+            AddBloom(x, y, 0f, 0f, 0.50f, 74f * S * K, 310f * S * K, Art.White);
+            AddBloom(x, y, 0f, 0f, 0.74f, 58f * S * K, 275f * S * K, Art.Yellow);
+            AddBloom(x, y, 0f, 0f, 1.00f, 48f * S * K, 235f * S * K, Art.Orange);
+            AddBloom(x, y, 0f, 0f, 1.26f, 40f * S * K, 195f * S * K, teamGlow);
+            AddGlow(x, y, 0f, 0f, 0.20f, 72f * S * K, 230f * S * K, Art.White, 0f);
+            AddGlow(x, y, 0f, 0f, 0.34f, 60f * S * K, 220f * S * K, Art.Yellow, 0f);
+            if (s.Type == ShipType.Heavy)
+            {
+                // secondary blasts for the gunship going up
+                AddBloom(x - 16f * S, y + 10f * S, 0f, 0f, 0.84f, 40f * S, 195f * S, Art.Orange);
+                AddBloom(x + 18f * S, y - 12f * S, 0f, 0f, 0.72f, 34f * S, 170f * S, Art.Yellow);
+            }
+
+            // nested shockwave rings
+            AddRing(x, y, 8f * S, 60f * S * K, 0.68f, Art.White, 3.2f * S);
+            AddRing(x, y, 5f * S, 106f * S * K, 0.84f, Art.Yellow, 2.5f * S);
+            AddRing(x, y, 10f * S, 162f * S * K, 1.08f, teamGlow, 1.9f * S);
+            if (s.Type == ShipType.Heavy) AddRing(x, y, 12f * S, 214f * S, 1.28f, teamGlow, 1.3f * S);
+
+            // flying sparks
+            int nSpark = s.Type == ShipType.Light ? 42 : (s.Type == ShipType.Heavy ? 88 : 62);
+            float sparkK = 0.74f + 0.26f * K;
+            for (int i = 0; i < nSpark; i++)
+            {
+                float ang = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                float sp = (60f + (float)Math.Pow(rnd.NextDouble(), 0.7) * 400f) * S * sparkK;
+                float life = 0.42f + (float)rnd.NextDouble() * 1.20f;
+                int roll = rnd.Next(100);
+                int ci;
+                if (roll < 34) ci = Art.Yellow;
+                else if (roll < 62) ci = Art.Orange;
+                else if (roll < 78) ci = Art.White;
+                else if (roll < 90) ci = Art.Red;
+                else ci = teamGlow;
+                AddSpark(x + ((float)rnd.NextDouble() - 0.5f) * 10f * S * K, y + ((float)rnd.NextDouble() - 0.5f) * 10f * S * K,
+                    (float)Math.Cos(ang) * sp, (float)Math.Sin(ang) * sp, life,
+                    (1.2f + (float)rnd.NextDouble() * 1.9f) * S * sparkK, ci, 2.4f + (float)rnd.NextDouble() * 1.6f);
+            }
+
+            // slow embers
+            int nEmber = s.Type == ShipType.Light ? 11 : (s.Type == ShipType.Heavy ? 22 : 16);
+            for (int i = 0; i < nEmber; i++)
+            {
+                float ang = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                float sp = (10f + (float)rnd.NextDouble() * 75f) * S;
+                int roll = rnd.Next(100);
+                int ci = roll < 40 ? Art.Orange : (roll < 70 ? Art.Red : (roll < 88 ? Art.Yellow : teamGlow));
+                AddGlow(x + ((float)rnd.NextDouble() - 0.5f) * 14f * S * K, y + ((float)rnd.NextDouble() - 0.5f) * 14f * S * K,
+                    (float)Math.Cos(ang) * sp, (float)Math.Sin(ang) * sp, 0.95f + (float)rnd.NextDouble() * 1.60f,
+                    (7f + (float)rnd.NextDouble() * 13f) * S * K, 1.5f * S, ci, 1.1f);
+            }
+
+            // hull debris
+            int nDeb = s.Type == ShipType.Light ? 8 : (s.Type == ShipType.Heavy ? 18 : 12);
+            for (int i = 0; i < nDeb; i++)
+            {
+                float ang = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                float sp = (68f + (float)rnd.NextDouble() * 215f) * S;
+                int roll = rnd.Next(100);
+                int ci = roll < 45 ? Art.Steel : (roll < 75 ? Art.Yellow : Art.Orange);
+                AddDebris(x + ((float)rnd.NextDouble() - 0.5f) * 8f * S * K, y + ((float)rnd.NextDouble() - 0.5f) * 8f * S * K,
+                    (float)Math.Cos(ang) * sp, (float)Math.Sin(ang) * sp, 0.80f + (float)rnd.NextDouble() * 1.00f,
+                    (5f + (float)rnd.NextDouble() * 8f) * S * sparkK, (1.4f + (float)rnd.NextDouble() * 1.2f) * S, ci, 1.3f,
+                    (float)(rnd.NextDouble() * Math.PI), ((float)rnd.NextDouble() - 0.5f) * 11f);
+            }
+        }
+
+        // ---- simulation ------------------------------------------------------
+
+        public void Advance(float seconds)
+        {
+            if (seconds <= 0f) return;
+            int steps = (int)Math.Round(seconds * 60.0);
+            for (int i = 0; i < steps; i++) Update(1f / 60f);
+        }
+
+        public void Update(float dt)
+        {
+            if (dt <= 0f) return;
+            if (dt > 0.09f) dt = 0.09f;
+            Time += dt;
+            if (Hyperspace)
+            {
+                HyperTime += dt;
+                UpdateWarp(dt);
+                UpdateBolts(dt, false);
+                UpdateParticles(dt);
+                UpdateRings(dt);
+                return;
+            }
+            UpdateShips(dt);
+            UpdateBolts(dt, true);
+            UpdateParticles(dt);
+            UpdateRings(dt);
+        }
+
+        private void UpdateShips(float dt)
+        {
+            for (int i = 0; i < Ships.Count; i++)
+            {
+                Ship s = Ships[i];
+                if (!s.Alive)
+                {
+                    s.Respawn -= dt;
+                    if (s.Respawn <= 0f) Respawn(s);
+                    continue;
+                }
+                s.Phase += dt;
+                if (s.Invuln > 0f) { s.Invuln -= dt; if (s.Invuln < 0f) s.Invuln = 0f; }
+                if (s.HitFlash > 0f) { s.HitFlash -= dt * 2.2f; if (s.HitFlash < 0f) s.HitFlash = 0f; }
+                if (s.Shield > 0f) { s.Shield -= dt * 2.6f; if (s.Shield < 0f) s.Shield = 0f; }
+                if (s.SpawnFlash > 0f) { s.SpawnFlash -= dt * 2.4f; if (s.SpawnFlash < 0f) s.SpawnFlash = 0f; }
+                s.FireTimer -= dt;
+                s.Retarget -= dt;
+
+                UpdateShipAI(s, dt);
+                UpdateTrail(s, dt);
+
+                s.EngineTimer -= dt;
+                if (s.EngineTimer <= 0f)
+                {
+                    s.EngineTimer = (s.Type == 0 ? 0.075f : (s.Type == 2 ? 0.046f : 0.055f)) + (float)rnd.NextDouble() * 0.055f;
+                    SpawnEngineSpark(s);
+                }
+            }
+        }
+
+        private Ship PickTarget(Ship s)
+        {
+            Ship best = null;
+            float bestScore = 1e12f;
+            float S = Scale;
+            for (int i = 0; i < Ships.Count; i++)
+            {
+                Ship o = Ships[i];
+                if (!o.Alive || o.Team == s.Team) continue;
+                float dx = o.X - s.X, dy = o.Y - s.Y;
+                float score = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (s.Type == ShipType.Light)
+                {
+                    // interceptors hunt enemy interceptors first
+                    if (o.Type == ShipType.Light) score -= 180f * S;
+                    else if (o.Type == ShipType.Heavy) score += 90f * S;
+                }
+                else if (s.Type == ShipType.Heavy)
+                {
+                    // heavy gunships go for big targets and largely ignore light craft
+                    if (o.Type == ShipType.Heavy) score -= 300f * S;
+                    else if (o.Type == ShipType.Fighter) score -= 150f * S;
+                    else score += 320f * S;
+                }
+                if (o == s.Target) score -= 50f * S;
+                if (o.Invuln > 0.25f) score += 160f * S;
+                int hunters = 0;
+                for (int k = 0; k < Ships.Count; k++)
+                {
+                    Ship f = Ships[k];
+                    if (f.Team == s.Team && f.Alive && f != s && f.Target == o) hunters++;
+                }
+                float huntW = s.Type == ShipType.Light ? 70f : (s.Type == ShipType.Heavy ? 55f : 115f);
+                score += hunters * huntW * S;
+                if (score < bestScore) { bestScore = score; best = o; }
+            }
+            return best;
+        }
+
+        private void UpdateShipAI(Ship s, float dt)
+        {
+            float S = Scale;
+            Ship t = s.Target;
+            if (t == null || !t.Alive || s.Retarget <= 0f)
+            {
+                s.Target = PickTarget(s);
+                t = s.Target;
+                if (s.Type == ShipType.Light) s.Retarget = 1.2f + (float)rnd.NextDouble() * 1.1f;
+                else if (s.Type == ShipType.Heavy) s.Retarget = 2.6f + (float)rnd.NextDouble() * 1.5f;
+                else s.Retarget = 1.7f + (float)rnd.NextDouble() * 1.6f;
+            }
+
+            float dx = 0f, dy = 0f, dist = 0f;
+            if (t != null)
+            {
+                dx = t.X - s.X;
+                dy = t.Y - s.Y;
+                dist = (float)Math.Sqrt(dx * dx + dy * dy);
+            }
+
+            float steerX = 0f, steerY = 0f;
+            float tvx = 0f, tvy = 0f;
+            if (t != null)
+            {
+                tvx = (float)Math.Cos(t.Angle) * t.Speed;
+                tvy = (float)Math.Sin(t.Angle) * t.Speed;
+                float leadMax = s.Type == ShipType.Heavy ? 0.42f : 0.55f;
+                float leadDiv = (s.Type == ShipType.Heavy ? 900f : 760f) * S;
+                float lead = Math.Min(leadMax, dist / leadDiv);
+                float ax = t.X + tvx * lead * 0.9f - s.X;
+                float ay = t.Y + tvy * lead * 0.9f - s.Y;
+                float al = (float)Math.Sqrt(ax * ax + ay * ay);
+                if (al > 0.01f)
+                {
+                    steerX += ax / al;
+                    steerY += ay / al;
+                }
+                float wob;
+                if (s.Type == ShipType.Light) wob = (float)Math.Sin(s.Phase * 1.45f + s.Seed * 11f) * 0.56f;
+                else if (s.Type == ShipType.Heavy) wob = (float)Math.Sin(s.Phase * 0.42f + s.Seed * 7f) * 0.12f;
+                else wob = (float)Math.Sin(s.Phase * 0.92f + s.Seed * 11f) * 0.46f;
+                if (dist > 0.01f)
+                {
+                    if (s.Type == ShipType.Light)
+                    {
+                        // interceptor: tight circling orbit at close range, break away
+                        // if it is about to fly through the target
+                        float near = 270f * S;
+                        if (dist < near)
+                        {
+                            float orbit = 1.18f * (1f - dist / near);
+                            float side = s.Seed > 50f ? 1f : -1f;
+                            if (s.HitFlash > 0.5f) side = -side;
+                            steerX += (-dy / dist) * side * orbit;
+                            steerY += (dx / dist) * side * orbit;
+                        }
+                        if (dist < 82f * S)
+                        {
+                            steerX -= (dx / dist) * 1.5f;
+                            steerY -= (dy / dist) * 1.5f;
+                        }
+                    }
+                    else if (s.Type == ShipType.Heavy)
+                    {
+                        // heavy gunship: holds a standoff firing line, backs off when crowded
+                        float standMin = 240f * S;
+                        if (dist < standMin)
+                        {
+                            float back = (1f - dist / standMin) * 1.45f;
+                            steerX -= (dx / dist) * back;
+                            steerY -= (dy / dist) * back;
+                        }
+                    }
+                    steerX += (-dy / dist) * wob;
+                    steerY += (dx / dist) * wob;
+                }
+            }
+
+            // steer away from screen edges
+            float margin = (s.Type == ShipType.Heavy ? 195f : (s.Type == ShipType.Light ? 140f : 150f)) * S;
+            float ex = 0f, ey = 0f;
+            if (s.X < margin) ex += (margin - s.X) / margin;
+            else if (s.X > W - margin) ex -= (s.X - (W - margin)) / margin;
+            if (s.Y < margin) ey += (margin - s.Y) / margin;
+            else if (s.Y > H - margin) ey -= (s.Y - (H - margin)) / margin;
+            float em = (float)Math.Sqrt(ex * ex + ey * ey);
+            if (em > 0.001f)
+            {
+                float ew = (s.Type == ShipType.Heavy ? 1.75f : 1.25f) + em * (s.Type == ShipType.Heavy ? 2.8f : 2.3f);
+                steerX += ex / em * ew;
+                steerY += ey / em * ew;
+            }
+
+            // separation from other fighters
+            float sepX = 0f, sepY = 0f;
+            for (int i = 0; i < Ships.Count; i++)
+            {
+                Ship o = Ships[i];
+                if (o == s || !o.Alive) continue;
+                float ox = s.X - o.X, oy = s.Y - o.Y;
+                float od2 = ox * ox + oy * oy;
+                float fR = s.Type == ShipType.Light ? 74f : (s.Type == ShipType.Heavy ? 152f : 122f);
+                float wR = s.Type == ShipType.Light ? 54f : (s.Type == ShipType.Heavy ? 108f : 84f);
+                float range = (o.Team == s.Team ? fR : wR) * S;
+                if (od2 < range * range && od2 > 0.04f)
+                {
+                    float od = (float)Math.Sqrt(od2);
+                    float baseW = s.Type == ShipType.Light ? 1.05f : (s.Type == ShipType.Heavy ? 1.75f : 1.35f);
+                    float w = (1f - od / range) * (o.Team == s.Team ? baseW : baseW * 1.22f);
+                    sepX += ox / od * w;
+                    sepY += oy / od * w;
+                }
+            }
+            steerX += sepX;
+            steerY += sepY;
+
+            float desired;
+            if (steerX * steerX + steerY * steerY > 0.0004f) desired = (float)Math.Atan2(steerY, steerX);
+            else desired = s.Angle;
+
+            float diff = WrapAngle(desired - s.Angle);
+            float maxTurn = ClassTurn[s.Type] * dt;
+            if (diff > maxTurn) diff = maxTurn;
+            else if (diff < -maxTurn) diff = -maxTurn;
+            s.Angle += diff;
+            s.AngVel = dt > 0.0001f ? diff / dt : 0f;
+
+            float farDiv = (s.Type == ShipType.Heavy ? 640f : 430f) * S;
+            float desiredSpeed = (ClassSpeedNear[s.Type] + Math.Min(1f, dist / farDiv) * ClassSpeedFar[s.Type]) * S;
+            if (s.Type == ShipType.Fighter && dist < 95f * S) desiredSpeed *= 0.84f;
+            if (s.Type == ShipType.Heavy && dist < 160f * S) desiredSpeed *= 0.9f;
+            if (s.HitFlash > 0.4f) desiredSpeed *= 1.12f;
+            s.Speed += (desiredSpeed - s.Speed) * Math.Min(1f, dt * (s.Type == ShipType.Heavy ? 0.95f : 1.7f));
+
+            float cs = (float)Math.Cos(s.Angle), sn = (float)Math.Sin(s.Angle);
+            s.X += cs * s.Speed * dt;
+            s.Y += sn * s.Speed * dt;
+
+            float pad = 10f * S;
+            if (s.X < pad) s.X = pad;
+            else if (s.X > W - pad) s.X = W - pad;
+            if (s.Y < pad) s.Y = pad;
+            else if (s.Y > H - pad) s.Y = H - pad;
+
+            float bankT = s.AngVel * 0.42f;
+            if (bankT > 1f) bankT = 1f;
+            else if (bankT < -1f) bankT = -1f;
+            s.Bank += (bankT - s.Bank) * Math.Min(1f, dt * 7f);
+
+            // open fire when the nose is roughly on the lead point
+            if (s.FireTimer <= 0f && s.Invuln <= 0f && t != null && t.Alive)
+            {
+                float leadMax, leadDiv, nMin, nSpan;
+                // slower bolts mean longer flight times: scale the lead reference to match
+                if (s.Type == ShipType.Light) { leadMax = 0.66f; leadDiv = 560f * S; nMin = 0.45f; nSpan = 0.70f; }
+                else if (s.Type == ShipType.Heavy) { leadMax = 0.85f; leadDiv = 610f * S; nMin = 0.55f; nSpan = 0.60f; }
+                else { leadMax = 0.78f; leadDiv = 530f * S; nMin = 0.30f; nSpan = 0.95f; }
+                float leadF = Math.Min(leadMax, dist / leadDiv);
+                float leadNoise = nMin + nSpan * (float)rnd.NextDouble();
+                float predX = t.X + tvx * leadF * 0.88f * leadNoise;
+                float predY = t.Y + tvy * leadF * 0.88f * leadNoise;
+                float aim = (float)Math.Atan2(predY - s.Y, predX - s.X);
+                float off = Math.Abs(WrapAngle(aim - s.Angle));
+                bool canFire;
+                if (s.Type == ShipType.Light) canFire = dist < 780f * S && off < 0.62f;
+                else if (s.Type == ShipType.Heavy) canFire = dist < 840f * S && off < 0.38f;
+                else canFire = dist < 900f * S && off < 0.60f;
+                if (canFire) Fire(s, predX, predY);
+            }
+        }
+
+        private void Fire(Ship s, float predX, float predY)
+        {
+            float S = Scale;
+            float f = Pack.ShipFactors[s.Type];
+            float cs = (float)Math.Cos(s.Angle), sn = (float)Math.Sin(s.Angle);
+            int teamGlow = s.Team == 0 ? Art.Cyan : Art.Orange;
+            int teamLight = s.Team == 0 ? Art.White : Art.Yellow;
+            ShotsFired++;
+            if (s.Type == ShipType.Light)
+            {
+                // single rapid-fire nose cannon
+                s.FireTimer = 0.32f + (float)rnd.NextDouble() * 0.18f;
+                float lx = 31.0f, ly = 0f;
+                float ox = s.X + (lx * cs - ly * sn) * f;
+                float oy = s.Y + (lx * sn + ly * cs) * f;
+                float a = (float)Math.Atan2(predY - oy, predX - ox) + ((float)rnd.NextDouble() - 0.5f) * 0.10f;
+                float dirx = (float)Math.Cos(a), diry = (float)Math.Sin(a);
+                float sp = 620f * S;
+                Bolt b = new Bolt();
+                b.Team = s.Team;
+                b.ShipClass = ShipType.Light;
+                b.Damage = 8;
+                b.Life = 1.75f;
+                b.Length = 32f * S;
+                b.Thickness = 1.8f * S;
+                b.X = ox + dirx * 4f * S;
+                b.Y = oy + diry * 4f * S;
+                b.VX = dirx * sp;
+                b.VY = diry * sp;
+                Bolts.Add(b);
+                if (s.Team == 0) BlueShots += 1; else RedShots += 1;
+                AddGlow(ox, oy, dirx * 40f * S, diry * 40f * S, 0.12f, 10f * S, 24f * S, teamLight, 2.0f);
+            }
+            else if (s.Type == ShipType.Fighter)
+            {
+                // twin wing cannons
+                s.FireTimer = s.Team == 0 ? 0.60f + (float)rnd.NextDouble() * 0.38f : 0.56f + (float)rnd.NextDouble() * 0.36f;
+                float spread = ((float)rnd.NextDouble() - 0.5f) * 0.20f;
+                for (int k = -1; k <= 1; k += 2)
+                {
+                    float lx, ly;
+                    if (s.Team == 0) { lx = 3.0f; ly = 22.0f * k; }
+                    else { lx = 28.0f; ly = 21.8f * k; }
+                    float ox = s.X + (lx * cs - ly * sn) * f;
+                    float oy = s.Y + (lx * sn + ly * cs) * f;
+                    float a = (float)Math.Atan2(predY - oy, predX - ox) + spread + k * 0.02f;
+                    float dirx = (float)Math.Cos(a), diry = (float)Math.Sin(a);
+                    float sp = (s.Team == 0 ? 500f : 470f) * S;
+                    Bolt b = new Bolt();
+                    b.Team = s.Team;
+                    b.ShipClass = ShipType.Fighter;
+                    b.Damage = 8;
+                    b.Life = 2.8f;
+                    b.Length = (s.Team == 0 ? 38f : 44f) * S;
+                    b.Thickness = (s.Team == 0 ? 2.3f : 2.5f) * S;
+                    b.X = ox + dirx * 5f * S;
+                    b.Y = oy + diry * 5f * S;
+                    b.VX = dirx * sp;
+                    b.VY = diry * sp;
+                    Bolts.Add(b);
+                    AddGlow(ox, oy, dirx * 40f * S, diry * 40f * S, 0.15f, 12f * S, 30f * S, teamLight, 2.0f);
+                }
+                if (s.Team == 0) BlueShots += 2; else RedShots += 2;
+            }
+            else
+            {
+                // heavy cannon: slow, thick, high damage, splash on impact
+                s.FireTimer = 1.8f + (float)rnd.NextDouble() * 0.8f;
+                s.Volt = 1 - s.Volt;
+                float lyBase = s.Team == 0 ? 8.4f : 9.2f;
+                float ly = s.Volt == 0 ? -lyBase : lyBase;
+                float lx = 30.0f;
+                float ox = s.X + (lx * cs - ly * sn) * f;
+                float oy = s.Y + (lx * sn + ly * cs) * f;
+                float a = (float)Math.Atan2(predY - oy, predX - ox) + ((float)rnd.NextDouble() - 0.5f) * 0.06f;
+                float dirx = (float)Math.Cos(a), diry = (float)Math.Sin(a);
+                float sp = 380f * S;
+                Bolt b = new Bolt();
+                b.Team = s.Team;
+                b.ShipClass = ShipType.Heavy;
+                b.Damage = 30;
+                b.Life = 3.3f;
+                b.Length = 78f * S;
+                b.Thickness = 5.4f * S;
+                b.X = ox + dirx * 8f * S;
+                b.Y = oy + diry * 8f * S;
+                b.VX = dirx * sp;
+                b.VY = diry * sp;
+                Bolts.Add(b);
+                if (s.Team == 0) BlueShots += 1; else RedShots += 1;
+                AddGlow(ox, oy, dirx * 50f * S, diry * 50f * S, 0.24f, 22f * S, 62f * S, teamLight, 1.8f);
+                AddGlow(ox, oy, dirx * 30f * S, diry * 30f * S, 0.36f, 28f * S, 76f * S, teamGlow, 1.8f);
+            }
+        }
+
+        private void UpdateTrail(Ship s, float dt)
+        {
+            float S = Scale;
+            float f = Pack.ShipFactors[s.Type];
+            float life = ClassTrailLife[s.Type];
+            float cs = (float)Math.Cos(s.Angle), sn = (float)Math.Sin(s.Angle);
+            float tx = s.X - 31.5f * cs * f;
+            float ty = s.Y - 31.5f * sn * f;
+            s.TrailTimer -= dt;
+            if (s.TrailTimer <= 0f)
+            {
+                s.TrailTimer = s.Type == 0 ? 0.016f : (s.Type == 2 ? 0.024f : 0.019f);
+                bool add = true;
+                if (s.Trail.Count > 0)
+                {
+                    TrailPoint last = s.Trail[s.Trail.Count - 1];
+                    float ddx = tx - last.X, ddy = ty - last.Y;
+                    float minD = (s.Type == 2 ? 2.0f : (s.Type == 0 ? 0.9f : 1.2f)) * S;
+                    if (ddx * ddx + ddy * ddy < minD * minD) add = false;
+                }
+                if (add)
+                {
+                    TrailPoint tp = new TrailPoint();
+                    tp.X = tx;
+                    tp.Y = ty;
+                    tp.Age = 0f;
+                    s.Trail.Add(tp);
+                    if (s.Trail.Count > ClassTrailPoints[s.Type]) s.Trail.RemoveAt(0);
+                }
+            }
+            for (int i = s.Trail.Count - 1; i >= 0; i--)
+            {
+                s.Trail[i].Age += dt;
+                if (s.Trail[i].Age > life) s.Trail.RemoveAt(i);
+            }
+        }
+
+        private void UpdateBolts(float dt, bool collide)
+        {
+            float S = Scale;
+            for (int i = Bolts.Count - 1; i >= 0; i--)
+            {
+                Bolt b = Bolts[i];
+                b.Life -= dt;
+                if (b.Life <= 0f) { Bolts.RemoveAt(i); continue; }
+                float sp = (float)Math.Sqrt(b.VX * b.VX + b.VY * b.VY);
+                float dirx = sp > 0.001f ? b.VX / sp : 1f;
+                float diry = sp > 0.001f ? b.VY / sp : 0f;
+                b.X += b.VX * dt;
+                b.Y += b.VY * dt;
+                if (b.X < -140f || b.X > W + 140f || b.Y < -140f || b.Y > H + 140f) { Bolts.RemoveAt(i); continue; }
+
+                bool hit = false;
+                if (collide)
+                {
+                    float hx = b.X, hy = b.Y;
+                    float tx = hx - dirx * b.Length, ty = hy - diry * b.Length;
+                    float segx = hx - tx, segy = hy - ty;
+                    float seg2 = segx * segx + segy * segy;
+                    for (int j = 0; j < Ships.Count; j++)
+                    {
+                        Ship s = Ships[j];
+                        if (!s.Alive || s.Team == b.Team || s.Invuln > 0f) continue;
+                        float hitR = (ClassRadius[s.Type] + 2.2f) * S + (b.ShipClass == ShipType.Heavy ? 2.5f * S : 0f);
+                        float hitR2 = hitR * hitR;
+                        float px = s.X - tx, py = s.Y - ty;
+                        float t = seg2 > 0.0001f ? (px * segx + py * segy) / seg2 : 0f;
+                        if (t < 0f) t = 0f;
+                        else if (t > 1f) t = 1f;
+                        float cxp = tx + segx * t, cyp = ty + segy * t;
+                        float ddx = s.X - cxp, ddy = s.Y - cyp;
+                        if (ddx * ddx + ddy * ddy <= hitR2)
+                        {
+                            ApplyHit(s, b, cxp, cyp);
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                if (hit) Bolts.RemoveAt(i);
+            }
+        }
+
+        private void ApplyHit(Ship s, Bolt b, float hx, float hy)
+        {
+            Hits++;
+            if (b.Team == 0) { BlueHits++; BlueDamage += b.Damage; }
+            else { RedHits++; RedDamage += b.Damage; }
+            s.HP -= b.Damage;
+            s.HitFlash = 1f;
+            s.Shield = 1f;
+            LastHit = Time;
+            if (b.ShipClass == ShipType.Heavy) SpawnHeavyImpact(s, hx, hy, b.Team);
+            else SpawnImpact(s, hx, hy, b.Team);
+            if (s.HP <= 0f)
+            {
+                s.HP = 0f;
+                s.Alive = false;
+                s.Respawn = 1.45f + (float)rnd.NextDouble() * 1.05f;
+                s.Trail.Clear();
+                if (s.Team == 0) BlueLost++;
+                else RedLost++;
+                Explode(s);
+            }
+
+            // heavy cannon splash: nearby enemy craft take a lighter hit too
+            if (b.ShipClass == ShipType.Heavy)
+            {
+                float S = Scale;
+                float rad = 58f * S;
+                for (int i = 0; i < Ships.Count; i++)
+                {
+                    Ship o = Ships[i];
+                    if (o == s || !o.Alive || o.Team == b.Team || o.Invuln > 0f) continue;
+                    float ddx = o.X - hx, ddy = o.Y - hy;
+                    float rr = rad + ClassRadius[o.Type] * S;
+                    if (ddx * ddx + ddy * ddy > rr * rr) continue;
+                    int sd = 8;
+                    Hits++;
+                    if (b.Team == 0) { BlueHits++; BlueDamage += sd; }
+                    else { RedHits++; RedDamage += sd; }
+                    o.HP -= sd;
+                    o.HitFlash = Math.Max(o.HitFlash, 0.7f);
+                    o.Shield = 1f;
+                    LastHit = Time;
+                    SpawnImpact(o, o.X, o.Y, b.Team);
+                    if (o.HP <= 0f)
+                    {
+                        o.HP = 0f;
+                        o.Alive = false;
+                        o.Respawn = 1.45f + (float)rnd.NextDouble() * 1.05f;
+                        o.Trail.Clear();
+                        if (o.Team == 0) BlueLost++;
+                        else RedLost++;
+                        Explode(o);
+                    }
+                }
+            }
+        }
+
+        private void UpdateParticles(float dt)
+        {
+            for (int i = Particles.Count - 1; i >= 0; i--)
+            {
+                Particle p = Particles[i];
+                p.Life -= dt;
+                if (p.Life <= 0f) { Particles.RemoveAt(i); continue; }
+                p.X += p.VX * dt;
+                p.Y += p.VY * dt;
+                if (p.Drag > 0f)
+                {
+                    float f = 1f - p.Drag * dt;
+                    if (f < 0f) f = 0f;
+                    p.VX *= f;
+                    p.VY *= f;
+                }
+                p.Rot += p.RotV * dt;
+            }
+        }
+
+        private void UpdateRings(float dt)
+        {
+            for (int i = Rings.Count - 1; i >= 0; i--)
+            {
+                Rings[i].Life -= dt;
+                if (Rings[i].Life <= 0f) Rings.RemoveAt(i);
+            }
+        }
+
+        // ---- hyperspace exit -------------------------------------------------
+
+        public void BeginHyperspace()
+        {
+            if (Hyperspace) return;
+            Hyperspace = true;
+            HyperTime = 0f;
+            float cx = W * 0.5f, cy = H * 0.5f;
+            float S = Scale;
+            for (int i = 0; i < Ships.Count; i++)
+            {
+                Ship s = Ships[i];
+                if (!s.Alive)
+                {
+                    s.Alive = true;
+                    s.HP = s.MaxHP;
+                    s.Invuln = 0f;
+                    s.Respawn = 0f;
+                }
+                s.Target = null;
+                s.FireTimer = 999f;
+                float dx = s.X - cx, dy = s.Y - cy;
+                float len = (float)Math.Sqrt(dx * dx + dy * dy);
+                float ang;
+                if (len < 40f * S) ang = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                else ang = (float)Math.Atan2(dy, dx) + ((float)rnd.NextDouble() - 0.5f) * 0.38f;
+                s.WarpAngle = ang;
+                float wk = s.Type == ShipType.Light ? 1.18f : (s.Type == ShipType.Heavy ? 0.88f : 1.0f);
+                s.WarpSpeed = (1550f + (float)rnd.NextDouble() * 1050f) * wk * Math.Max(0.7f, S);
+                s.Bank = 0f;
+                // little acceleration pop
+                int pops = 4 + s.Type * 2;
+                for (int k = 0; k < pops; k++)
+                {
+                    float a2 = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                    float sp = (60f + (float)rnd.NextDouble() * 180f) * S * (0.8f + 0.25f * s.Type);
+                    AddSpark(s.X, s.Y, (float)Math.Cos(a2) * sp, (float)Math.Sin(a2) * sp,
+                        0.25f + (float)rnd.NextDouble() * 0.3f, (1.4f + 0.5f * s.Type) * S, s.Team == 0 ? Art.Cyan : Art.Orange, 2.2f);
+                }
+            }
+            Streaks.Clear();
+            float maxR = (float)Math.Sqrt(cx * cx + cy * cy);
+            for (int i = 0; i < 165; i++)
+            {
+                Streak st = new Streak();
+                st.Angle = (float)(rnd.NextDouble() * Math.PI * 2.0);
+                st.Dist = (float)Math.Sqrt(rnd.NextDouble()) * maxR;
+                st.Speed = 0.45f + (float)rnd.NextDouble() * 1.25f;
+                st.Width = 1.0f + (float)rnd.NextDouble() * 2.2f;
+                int roll = rnd.Next(10);
+                st.ColorIdx = roll < 5 ? Art.White : (roll < 8 ? Art.Cyan : Art.Blue);
+                Streaks.Add(st);
+            }
+        }
+
+        private void UpdateWarp(float dt)
+        {
+            float S = Math.Max(0.7f, Scale);
+            for (int i = 0; i < Ships.Count; i++)
+            {
+                Ship s = Ships[i];
+                s.Phase += dt;
+                float diff = WrapAngle(s.WarpAngle - s.Angle);
+                float maxTurn = 11f * dt;
+                if (diff > maxTurn) diff = maxTurn;
+                else if (diff < -maxTurn) diff = -maxTurn;
+                s.Angle += diff;
+                float target = s.WarpSpeed * S;
+                s.Speed += (target - s.Speed) * Math.Min(1f, dt * (s.Type == ShipType.Heavy ? 2.5f : 3.2f));
+                float cs = (float)Math.Cos(s.Angle), sn = (float)Math.Sin(s.Angle);
+                s.X += cs * s.Speed * dt;
+                s.Y += sn * s.Speed * dt;
+                s.Bank += (0f - s.Bank) * Math.Min(1f, dt * 5f);
+                if (s.HitFlash > 0f) { s.HitFlash -= dt * 2.2f; if (s.HitFlash < 0f) s.HitFlash = 0f; }
+                if (s.Shield > 0f) { s.Shield -= dt * 2.6f; if (s.Shield < 0f) s.Shield = 0f; }
+                if (s.Invuln > 0f) { s.Invuln -= dt; if (s.Invuln < 0f) s.Invuln = 0f; }
+                s.EngineTimer -= dt;
+                if (s.EngineTimer <= 0f)
+                {
+                    s.EngineTimer = 0.030f;
+                    SpawnEngineSpark(s);
+                }
+            }
+        }
+
+        // ---- rendering -------------------------------------------------------
+
+        public void Draw(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+
+            if (Backdrop != null)
+            {
+                // the backdrop has 16px overscan and is blitted 1:1 (fast GDI+ path)
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImage(Backdrop, -16f, -16f);
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.CompositingMode = CompositingMode.SourceOver;
+            }
+
+            DrawTwinkles(g);
+            if (Hyperspace) DrawStarStreaks(g);
+
+            // trails (or hyperspace beams)
+            for (int i = 0; i < Ships.Count; i++)
+            {
+                Ship s = Ships[i];
+                if (!s.Alive) continue;
+                if (Hyperspace) DrawWarpBeam(g, s);
+                else DrawTrail(g, s);
+            }
+
+            // engine glow sits behind the hulls
+            for (int i = 0; i < Ships.Count; i++)
+            {
+                Ship s = Ships[i];
+                if (s.Alive) DrawEngineGlow(g, s);
+            }
+
+            // fighters
+            for (int i = 0; i < Ships.Count; i++)
+            {
+                Ship s = Ships[i];
+                if (s.Alive) DrawShip(g, s);
+            }
+
+            // laser bolts
+            DrawBolts(g);
+
+            // shockwave rings
+            DrawRings(g);
+
+            // sparks, embers, debris, fireballs (drawn over the rings so the
+            // white-hot core stays the brightest thing on screen)
+            DrawParticles(g);
+
+            if (Hyperspace)
+            {
+                float flash = 1f - HyperTime / 0.40f;
+                if (flash > 0f)
+                {
+                    if (flash > 1f) flash = 1f;
+                    using (SolidBrush fb = new SolidBrush(Color.FromArgb((int)(80f * flash), 160, 210, 255)))
+                        g.FillRectangle(fb, 0, 0, W, H);
+                }
+            }
+
+        }
+
+        private void DrawTwinkles(Graphics g)
+        {
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            for (int i = 0; i < Twinkles.Count; i++)
+            {
+                TwinkleStar s = Twinkles[i];
+                float tw = 0.5f + 0.5f * (float)Math.Sin(Time * s.Speed + s.Phase);
+                float b = 0.18f + 0.82f * tw * tw;
+                int lvl;
+                if (b > 0.74f) lvl = 0;
+                else if (b > 0.50f) lvl = 1;
+                else if (b > 0.31f) lvl = 2;
+                else lvl = 3;
+                float target = s.Size * (9f + 7f * b);
+                int sz;
+                Bitmap bmp = Pack.Twinkle(s.ColorIdx, lvl, target, out sz);
+                g.DrawImage(bmp, (float)Math.Round(s.X - sz * 0.5f), (float)Math.Round(s.Y - sz * 0.5f));
+                if (s.Size > 1.52f && b > 0.55f)
+                {
+                    int sp;
+                    Bitmap spb = Pack.Sparkle(target * (1.7f + 0.8f * b), out sp);
+                    g.DrawImage(spb, (float)Math.Round(s.X - sp * 0.5f), (float)Math.Round(s.Y - sp * 0.5f));
+                }
+            }
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        }
+
+        private void DrawStarStreaks(Graphics g)
+        {
+            float prog = Clamp(HyperTime / HyperDuration, 0f, 1f);
+            float cx = W * 0.5f, cy = H * 0.5f;
+            float maxR = (float)Math.Sqrt(cx * cx + cy * cy);
+            for (int i = 0; i < Streaks.Count; i++)
+            {
+                Streak st = Streaks[i];
+                float r = st.Dist + (float)Math.Pow(prog, 1.55) * st.Speed * maxR * 0.9f;
+                float len = (10f + 260f * prog * prog) * (0.5f + st.Speed) * Scale;
+                float ca = (float)Math.Cos(st.Angle), sa = (float)Math.Sin(st.Angle);
+                float x0 = cx + ca * r, y0 = cy + sa * r;
+                float x1 = cx + ca * (r + len), y1 = cy + sa * (r + len);
+                float a = 0.12f + 0.88f * prog;
+                int lvl = Art.LevelFor(Math.Min(1f, a));
+                g.DrawLine(Art.Pen(st.ColorIdx, lvl, Math.Max(0.9f, st.Width * Scale * (0.5f + 1.0f * prog))), x0, y0, x1, y1);
+            }
+        }
+
+        private void DrawTrail(Graphics g, Ship s)
+        {
+            int n = s.Trail.Count;
+            if (n < 3) return;
+            float S = Scale;
+            float TW = ClassTrailWidth[s.Type];
+            Color glowCol = s.Team == 0 ? Color.FromArgb(92, 186, 255) : Color.FromArgb(255, 108, 58);
+            Color coreCol = s.Team == 0 ? Color.FromArgb(226, 248, 255) : Color.FromArgb(255, 234, 206);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                PointF[] left = new PointF[n];
+                PointF[] right = new PointF[n];
+                for (int i = 0; i < n; i++)
+                {
+                    TrailPoint p = s.Trail[i];
+                    float dx, dy;
+                    if (i < n - 1) { dx = s.Trail[i + 1].X - p.X; dy = s.Trail[i + 1].Y - p.Y; }
+                    else { dx = p.X - s.Trail[i - 1].X; dy = p.Y - s.Trail[i - 1].Y; }
+                    float len = (float)Math.Sqrt(dx * dx + dy * dy);
+                    if (len < 0.0001f) { dx = 1f; dy = 0f; len = 1f; }
+                    dx /= len;
+                    dy /= len;
+                    float u = i / (float)(n - 1);
+                    float w = (pass == 0 ? (0.7f + 6.6f * u) : (0.3f + 2.8f * u)) * S * TW;
+                    left[i] = new PointF(p.X - dy * w, p.Y + dx * w);
+                    right[i] = new PointF(p.X + dy * w, p.Y - dx * w);
+                }
+                PointF[] poly = new PointF[n * 2];
+                for (int i = 0; i < n; i++) poly[i] = left[i];
+                for (int i = 0; i < n; i++) poly[n + i] = right[n - 1 - i];
+                TrailPoint oldP = s.Trail[0];
+                TrailPoint newP = s.Trail[n - 1];
+                float ddx = newP.X - oldP.X, ddy = newP.Y - oldP.Y;
+                float d = (float)Math.Sqrt(ddx * ddx + ddy * ddy);
+                Color col = pass == 0 ? glowCol : coreCol;
+                int aEnd = pass == 0 ? 84 : 192;
+                if (d > 3f)
+                {
+                    Color c0 = Color.FromArgb(0, col.R, col.G, col.B);
+                    Color c1 = Color.FromArgb(aEnd, col.R, col.G, col.B);
+                    using (LinearGradientBrush lb = new LinearGradientBrush(new PointF(oldP.X, oldP.Y), new PointF(newP.X, newP.Y), c0, c1))
+                        g.FillPolygon(lb, poly);
+                }
+                else
+                {
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(aEnd / 2, col.R, col.G, col.B)))
+                        g.FillPolygon(sb, poly);
+                }
+            }
+        }
+
+        private void DrawWarpBeam(Graphics g, Ship s)
+        {
+            float S = Scale;
+            float cs = (float)Math.Cos(s.Angle), sn = (float)Math.Sin(s.Angle);
+            float f = Pack.ShipFactors[s.Type];
+            float WK = s.Type == 0 ? 0.72f : (s.Type == 2 ? 1.38f : 1.0f);
+            float tailX = s.X - 31.5f * cs * f;
+            float tailY = s.Y - 31.5f * sn * f;
+            float prog = Clamp(HyperTime / HyperDuration, 0f, 1f);
+            float len = Math.Min((s.Type == 2 ? 920f : 840f) * S, s.Speed * 0.36f + 30f * S);
+            float nearHW = (5.5f + 7.0f * prog) * S * WK;
+            float farHW = 0.8f * S * WK;
+            Color glowCol = s.Team == 0 ? Color.FromArgb(90, 175, 255) : Color.FromArgb(255, 88, 46);
+            Color coreCol = s.Team == 0 ? Color.FromArgb(214, 244, 255) : Color.FromArgb(255, 226, 184);
+            float farX = tailX - cs * len, farY = tailY - sn * len;
+            float px = -sn, py = cs;
+            for (int pass = 0; pass < 3; pass++)
+            {
+                float hwNear, hwFar;
+                Color col;
+                int aNear, aFar;
+                if (pass == 0)
+                {
+                    hwNear = nearHW * 2.5f; hwFar = farHW * 3.2f; col = glowCol; aNear = 72; aFar = 0;
+                }
+                else if (pass == 1)
+                {
+                    hwNear = nearHW; hwFar = farHW; col = glowCol; aNear = 200; aFar = 0;
+                }
+                else
+                {
+                    hwNear = nearHW * 0.44f; hwFar = farHW * 0.4f; col = coreCol; aNear = 252; aFar = 0;
+                }
+                PointF[] poly = new PointF[]
+                {
+                    new PointF(tailX + px * hwNear, tailY + py * hwNear),
+                    new PointF(tailX - px * hwNear, tailY - py * hwNear),
+                    new PointF(farX - px * hwFar, farY - py * hwFar),
+                    new PointF(farX + px * hwFar, farY + py * hwFar)
+                };
+                Color cNear = Color.FromArgb(aNear, col.R, col.G, col.B);
+                Color cFar = Color.FromArgb(aFar, col.R, col.G, col.B);
+                using (LinearGradientBrush lb = new LinearGradientBrush(new PointF(farX, farY), new PointF(tailX, tailY), cFar, cNear))
+                    g.FillPolygon(lb, poly);
+            }
+        }
+
+        private void DrawEngineGlow(Graphics g, Ship s)
+        {
+            float f = Pack.ShipFactors[s.Type];
+            float cs = (float)Math.Cos(s.Angle), sn = (float)Math.Sin(s.Angle);
+            float[] eng = Art.EngineAnchors(s.Team, s.Type);
+            bool warp = Hyperspace;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            for (int i = 0; i < eng.Length / 2; i++)
+            {
+                float lx = eng[i * 2], ly = eng[i * 2 + 1];
+                float ex = s.X + (lx * cs - ly * sn) * f;
+                float ey = s.Y + (lx * sn + ly * cs) * f;
+                float flick = (float)Math.Sin(Time * 17f + s.Seed * 9f + i * 2.3f);
+                bool bright = warp || s.HitFlash > 0.5f || flick > -0.42f;
+                int sz;
+                Bitmap bmp = Pack.Engine(s.Team, s.Type, warp, bright, out sz);
+                g.DrawImage(bmp, (float)Math.Round(ex - sz * 0.5f), (float)Math.Round(ey - sz * 0.5f));
+            }
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        }
+
+        private void DrawShip(Graphics g, Ship s)
+        {
+            float S = Scale;
+            float K = ClassSizeK[s.Type];
+
+            // white flash when hit
+            if (s.HitFlash > 0.02f)
+            {
+                float fs = (126f + (1f - s.HitFlash) * 66f) * S * (0.68f + 0.32f * K);
+                int lvl = Art.LevelFor(s.HitFlash * 0.92f);
+                g.DrawImage(Art.Glow(Art.White, lvl), s.X - fs * 0.5f, s.Y - fs * 0.5f, fs, fs);
+            }
+
+            // pre-rotated hull sprite, blitted 1:1
+            int D = Pack.ShipSizes[s.Type];
+            Bitmap sp = Pack.Ship(s.Team, s.Type, s.Angle);
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.DrawImage(sp, (float)Math.Round(s.X - D * 0.5f), (float)Math.Round(s.Y - D * 0.5f));
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+
+            // shield arcs
+            if (s.Shield > 0.02f)
+            {
+                float a = s.Shield;
+                int lvl = Art.LevelFor(Math.Min(1f, a * 1.05f));
+                float rr = ((ClassRadius[s.Type] + 8f) + (1f - a) * 13f) * S;
+                float start = Time * 260f + s.Seed * 90f;
+                Pen p = Art.Pen(s.Team == 0 ? Art.Cyan : Art.Orange, lvl, Math.Max(1.2f, 2.2f * S));
+                for (int k = 0; k < 3; k++)
+                    g.DrawArc(p, s.X - rr, s.Y - rr, rr * 2f, rr * 2f, start + k * 120f, 58f);
+            }
+
+            // warp-in protection ring
+            if (s.Invuln > 0.02f && !Hyperspace)
+            {
+                float pulse = 0.42f + 0.36f * (float)Math.Sin(Time * 21f + s.Seed * 5f);
+                if (pulse < 0.06f) pulse = 0.06f;
+                Pen p = Art.Pen(s.Team == 0 ? Art.Cyan : Art.Orange, Art.LevelFor(pulse), Math.Max(1f, 1.6f * S));
+                float rr = (ClassRadius[s.Type] + 11f) * S;
+                g.DrawArc(p, s.X - rr, s.Y - rr, rr * 2f, rr * 2f, Time * 160f, 108f);
+                g.DrawArc(p, s.X - rr, s.Y - rr, rr * 2f, rr * 2f, Time * 160f + 180f, 108f);
+            }
+
+            // small health bar (only once damaged)
+            if (s.HP < s.MaxHP - 0.5f && s.Invuln <= 0f && !Hyperspace)
+            {
+                float bw = (s.Type == 0 ? 22f : (s.Type == 2 ? 46f : 30f)) * S;
+                float bh = Math.Max(2f, (2.4f + 0.6f * s.Type) * S);
+                float bx = s.X - bw * 0.5f;
+                float by = s.Y - (ClassRadius[s.Type] + 22f) * S;
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 0, 8)))
+                    g.FillRectangle(bg, bx - 1f, by - 1f, bw + 2f, bh + 2f);
+                float frac = s.HP / s.MaxHP;
+                if (frac < 0f) frac = 0f;
+                if (frac > 1f) frac = 1f;
+                Color fill = s.Team == 0 ? Color.FromArgb(232, 130, 225, 255) : Color.FromArgb(232, 255, 130, 95);
+                using (SolidBrush fb = new SolidBrush(fill))
+                    g.FillRectangle(fb, bx, by, bw * frac, bh);
+            }
+        }
+
+        private void DrawBolts(Graphics g)
+        {
+            float S = Scale;
+            for (int i = 0; i < Bolts.Count; i++)
+            {
+                Bolt b = Bolts[i];
+                float sp = (float)Math.Sqrt(b.VX * b.VX + b.VY * b.VY);
+                if (sp < 0.001f) continue;
+                float dx = b.VX / sp, dy = b.VY / sp;
+                float hx = b.X, hy = b.Y;
+                float tx = hx - dx * b.Length, ty = hy - dy * b.Length;
+                int glowIdx = b.Team == 0 ? Art.Cyan : Art.Red;
+                int coreIdx = b.Team == 0 ? Art.White : Art.Yellow;
+                float th = b.Thickness;
+
+                if (b.ShipClass == ShipType.Heavy)
+                {
+                    // heavy shell: add a fat outer aura line
+                    g.DrawLine(Art.Pen(glowIdx, 3, th * 8.0f), tx - dx * b.Length * 0.7f, ty - dy * b.Length * 0.7f, hx, hy);
+                }
+                // glow plume trailing the bolt
+                g.DrawLine(Art.Pen(glowIdx, 2, th * 5.0f), tx - dx * b.Length * 0.45f, ty - dy * b.Length * 0.45f, hx + dx * 3f * S, hy + dy * 3f * S);
+                g.DrawLine(Art.Pen(glowIdx, 1, th * 2.4f), tx, ty, hx + dx * 2f * S, hy + dy * 2f * S);
+                g.DrawLine(Art.Pen(coreIdx, 0, th * 1.15f), tx + dx * b.Length * 0.2f, ty + dy * b.Length * 0.2f, hx + dx * 2f * S, hy + dy * 2f * S);
+                g.DrawLine(Art.Pen(Art.White, 0, Math.Max(0.9f, th * 0.55f)), tx + dx * b.Length * 0.45f, ty + dy * b.Length * 0.45f, hx + dx * 2f * S, hy + dy * 2f * S);
+            }
+
+            // hot glow heads (pre-rendered, 1:1)
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            for (int i = 0; i < Bolts.Count; i++)
+            {
+                Bolt b = Bolts[i];
+                int hs;
+                Bitmap head = Pack.BoltHead(b.Team, b.ShipClass, out hs);
+                g.DrawImage(head, (float)Math.Round(b.X - hs * 0.5f), (float)Math.Round(b.Y - hs * 0.5f));
+            }
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        }
+
+        private void DrawParticles(Graphics g)
+        {
+            for (int i = 0; i < Particles.Count; i++)
+            {
+                Particle p = Particles[i];
+                float t = p.Life / p.MaxLife;
+                if (t < 0f) t = 0f;
+                if (t > 1f) t = 1f;
+                int lvl = Art.LevelFor(t);
+                if (p.Kind == 0 || p.Kind == 3)
+                {
+                    float sz = p.EndSize + (p.Size - p.EndSize) * t;
+                    if (sz < 1f) continue;
+                    Bitmap gb = p.Kind == 3 ? Art.Bloom(p.ColorIdx, lvl) : Art.Glow(p.ColorIdx, lvl);
+                    g.DrawImage(gb, p.X - sz * 0.5f, p.Y - sz * 0.5f, sz, sz);
+                }
+                else if (p.Kind == 1)
+                {
+                    float sp = (float)Math.Sqrt(p.VX * p.VX + p.VY * p.VY);
+                    float tailScale = 0.022f + Math.Min(0.03f, sp * 0.00004f);
+                    float tx = p.X - p.VX * tailScale;
+                    float ty = p.Y - p.VY * tailScale;
+                    float w = p.Size * (0.55f + 0.45f * t);
+                    int lvlG = lvl + 1;
+                    if (lvlG > Art.LevelCount - 1) lvlG = Art.LevelCount - 1;
+                    g.DrawLine(Art.Pen(p.ColorIdx, lvlG, Math.Max(1.8f, w * 2.5f)), tx, ty, p.X, p.Y);
+                    g.DrawLine(Art.Pen(p.ColorIdx, lvl, Math.Max(0.8f, w)), tx, ty, p.X, p.Y);
+                    if (t > 0.58f)
+                    {
+                        float gs = p.Size * 5.0f * t;
+                        g.DrawImage(Art.Glow(p.ColorIdx, lvl), p.X - gs * 0.5f, p.Y - gs * 0.5f, gs, gs);
+                    }
+                }
+                else
+                {
+                    float c = (float)Math.Cos(p.Rot), sn = (float)Math.Sin(p.Rot);
+                    float hl = p.Len * 0.5f * (0.55f + 0.45f * t);
+                    g.DrawLine(Art.Pen(p.ColorIdx, lvl, p.Size), p.X - c * hl, p.Y - sn * hl, p.X + c * hl, p.Y + sn * hl);
+                }
+            }
+        }
+
+        private void DrawRings(Graphics g)
+        {
+            for (int i = 0; i < Rings.Count; i++)
+            {
+                Ring r = Rings[i];
+                float t = r.Life / r.MaxLife;
+                if (t < 0f) t = 0f;
+                if (t > 1f) t = 1f;
+                float grow = 1f - t * t;
+                float rad = r.R0 + (r.R1 - r.R0) * grow;
+                if (rad < 0.5f) continue;
+                int lvl = Art.LevelFor(t);
+                int lvlG = lvl + 1;
+                if (lvlG > Art.LevelCount - 1) lvlG = Art.LevelCount - 1;
+                float wCore = Math.Max(0.8f, r.Width * (0.35f + 0.65f * t));
+                float wGlow = wCore * 2.6f;
+                g.DrawEllipse(Art.Pen(r.ColorIdx, lvlG, wGlow), r.X - rad, r.Y - rad, rad * 2f, rad * 2f);
+                g.DrawEllipse(Art.Pen(r.ColorIdx, lvl, wCore), r.X - rad, r.Y - rad, rad * 2f, rad * 2f);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    //  Fullscreen / preview window
+    // -------------------------------------------------------------------------
+    class ScreensaverForm : Form
+    {
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hwnd);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        private readonly Timer timer = new Timer();
+        private readonly IntPtr previewParent;
+        private readonly Rectangle vp;
+        private Scene scene;
+        private Point startCursor;
+        private bool ready;
+        private DateTime lastTick;
+        private bool closing;
+        private bool parentLost;
+
+        public ScreensaverForm(IntPtr previewParent)
+        {
+            this.previewParent = previewParent;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
+            FormBorderStyle = FormBorderStyle.None;
+            BackColor = Color.Black;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            KeyPreview = true;
+            Text = "星球大戰：AI 對決";
+
+            vp = SystemInformation.VirtualScreen;
+            if (previewParent == IntPtr.Zero)
+            {
+                Bounds = vp;
+                TopMost = true;
+            }
+            else
+            {
+                RECT r;
+                if (GetWindowRect(previewParent, out r))
+                {
+                    Bounds = new Rectangle(r.Left, r.Top, Math.Max(200, r.Right - r.Left), Math.Max(150, r.Bottom - r.Top));
+                }
+                else
+                {
+                    Bounds = new Rectangle(0, 0, 320, 240);
+                }
+            }
+
+            // Build the scene before the window appears, so the desktop is visible
+            // during the brief setup instead of flashing an empty black window.
+            int sw = Math.Max(120, Bounds.Width);
+            int sh = Math.Max(120, Bounds.Height);
+            try
+            {
+                scene = new Scene(sw, sh, Environment.TickCount);
+            }
+            catch (Exception ex)
+            {
+                Program.LogError(ex);
+            }
+        }
+
+        private bool IsPreview()
+        {
+            return previewParent != IntPtr.Zero;
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            Program.Trace("OnShown " + Width + "x" + Height + " at " + Left + "," + Top);
+            base.OnShown(e);
+            if (IsPreview())
+            {
+                try { SetParent(Handle, previewParent); } catch { }
+                RECT cr;
+                if (GetClientRect(previewParent, out cr) && cr.Right > 50 && cr.Bottom > 50)
+                {
+                    try { Bounds = new Rectangle(0, 0, cr.Right, cr.Bottom); } catch { }
+                }
+            }
+            else
+            {
+                try { Cursor.Hide(); } catch { }
+            }
+
+            int sw = Math.Max(120, Width);
+            int sh = Math.Max(120, Height);
+            if (scene == null || Math.Abs(scene.W - sw) > 2 || Math.Abs(scene.H - sh) > 2)
+            {
+                try { if (scene != null) scene.Dispose(); } catch { }
+                scene = null;
+                try { scene = new Scene(sw, sh, Environment.TickCount); }
+                catch (Exception ex) { Program.LogError(ex); }
+            }
+            if (scene == null)
+            {
+                Close();
+                return;
+            }
+
+            startCursor = Cursor.Position;
+            lastTick = DateTime.Now;
+            timer.Interval = 33;
+            timer.Tick += Tick;
+            timer.Start();
+
+            BeginInvoke((MethodInvoker)delegate
+            {
+                startCursor = Cursor.Position;
+                ready = true;
+            });
+        }
+
+        private void TriggerExit()
+        {
+            if (scene == null || scene.Hyperspace || closing) return;
+            Program.Trace("hyperspace triggered at " + scene.Time.ToString("0.00"));
+            scene.BeginHyperspace();
+        }
+
+        private void Tick(object sender, EventArgs e)
+        {
+            if (!ready || scene == null || closing) return;
+            if (IsPreview() && !IsWindow(previewParent))
+            {
+                // the Screen Saver Settings control that hosted us went away
+                parentLost = true;
+                closing = true;
+                Close();
+                return;
+            }
+            DateTime now = DateTime.Now;
+            float dt = (float)(now - lastTick).TotalSeconds;
+            lastTick = now;
+            if (dt <= 0f) dt = 0.016f;
+            if (dt > 0.1f) dt = 0.1f;
+
+            if (!scene.Hyperspace)
+            {
+                if (!IsPreview())
+                {
+                    Point p = Cursor.Position;
+                    if (Math.Abs(p.X - startCursor.X) + Math.Abs(p.Y - startCursor.Y) > 6)
+                    {
+                        Program.Trace("cursor move from " + startCursor + " to " + p);
+                        TriggerExit();
+                    }
+                }
+            }
+            else if (scene.HyperTime > 1.02f)
+            {
+                closing = true;
+                Close();
+                return;
+            }
+
+            scene.Update(dt);
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!ready || scene == null || IsPreview()) return;
+            Point p = Cursor.Position;
+            if (Math.Abs(p.X - startCursor.X) + Math.Abs(p.Y - startCursor.Y) > 6) TriggerExit();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            TriggerExit();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            TriggerExit();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            TriggerExit();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (scene != null)
+            {
+                scene.Draw(e.Graphics);
+            }
+            else
+            {
+                e.Graphics.Clear(Color.Black);
+            }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            Program.Trace("OnFormClosed");
+            timer.Stop();
+            try { Cursor.Show(); } catch { }
+            base.OnFormClosed(e);
+            if (!IsPreview() || parentLost) Application.Exit();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { timer.Dispose(); } catch { }
+                try { if (scene != null) { scene.Dispose(); scene = null; } } catch { }
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

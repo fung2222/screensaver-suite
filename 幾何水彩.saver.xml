@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SaverManifest>
+  <id>watercolor</id>
+  <name>幾何水彩</name>
+  <file>幾何水彩.scr</file>
+  <order>4</order>
+  <version>1.0</version>
+  <description>幾何秩序與水彩偶然性、graffiti 線條能量嘅長時間生成藝術；緩慢演化、留白安靜。</description>
+  <thumbnail>watercolor-thumb.png</thumbnail>
+  <preview>watercolor-preview.png</preview>
+  <parameters>
+    <parameter id="strength" type="integer" label="整體強度" group="基本" min="0" max="100" step="1" default="45" unit="%"/>
+    <parameter id="speed" type="double" label="演化速度" group="基本" min="0.1" max="2.0" step="0.05" default="0.55" unit="x"/>
+    <parameter id="palette" type="enum" label="色彩主題" group="基本" default="champagne" options="champagne=香檳夜幕;emerald=翡翠薄霧;harbour=維港藍調;wine=暮色酒紅"/>
+    <parameter id="background" type="enum" label="背景" group="基本" default="green" options="black=墨黑;green=墨綠黑;white=暖白"/>
+    <parameter id="seed" type="integer" label="構圖種子" group="基本" min="0" max="99999" step="1" default="7" action="reseed"/>
+    <parameter id="density" type="integer" label="幾何密度" group="進階" min="4" max="60" step="1" default="22"/>
+    <parameter id="flow" type="integer" label="漸變流動" group="進階" min="0" max="100" step="1" default="45" unit="%"/>
+    <parameter id="diffusion" type="integer" label="水彩擴散" group="進階" min="0" max="100" step="1" default="55" unit="%"/>
+    <parameter id="granulation" type="integer" label="顏料顆粒" group="進階" min="0" max="100" step="1" default="35" unit="%"/>
+    <parameter id="graffiti" type="integer" label="Graffiti 線條" group="進階" min="0" max="100" step="1" default="25" unit="%"/>
+    <parameter id="spray" type="integer" label="噴霧微粒" group="進階" min="0" max="100" step="1" default="18" unit="%"/>
+    <parameter id="edge" type="integer" label="邊緣清晰度" group="進階" min="0" max="100" step="1" default="40" unit="%"/>
+    <parameter id="drift" type="integer" label="漂移幅度" group="進階" min="0" max="100" step="1" default="30" unit="%"/>
+    <parameter id="layers" type="integer" label="層疊上限" group="進階" min="2" max="12" step="1" default="6"/>
+    <parameter id="quality" type="enum" label="品質" group="進階" default="balanced" options="low=慳電;balanced=平衡;high=高"/>
+  </parameters>
+</SaverManifest>

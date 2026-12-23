@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SaverManifest>
+  <id>coal</id>
+  <name>煤炭屎鬼</name>
+  <file>煤炭屎鬼.scr</file>
+  <order>2</order>
+  <version>3.0</version>
+  <description>毛絨絨一團，由四邊慢慢爬入，食桌面、發呆、跳下跳下、帶走一塊；唔會黑晒個畫面。</description>
+  <thumbnail>coal-thumb.png</thumbnail>
+  <preview>coal-preview.png</preview>
+  <parameters>
+    <parameter id="count" type="integer" label="數量" group="基本" min="8" max="60" step="1" default="26"/>
+    <parameter id="cute" type="integer" label="可愛度" group="基本" min="0" max="100" step="1" default="75" unit="%"/>
+    <parameter id="fuzzy" type="integer" label="毛絨質感" group="基本" min="0" max="100" step="1" default="80" unit="%"/>
+    <parameter id="speed" type="double" label="移動速度" group="基本" min="0.4" max="1.4" step="0.05" default="0.85" unit="x"/>
+    <parameter id="sizeVariation" type="integer" label="大小差異" group="基本" min="0" max="100" step="1" default="80" unit="%"/>
+    <parameter id="eat" type="integer" label="食量" group="進階" min="0" max="100" step="1" default="35" unit="%"/>
+    <parameter id="mischief" type="integer" label="惡作劇頻率" group="進階" min="0" max="100" step="1" default="40" unit="%"/>
+    <parameter id="coverCap" type="integer" label="畫面覆蓋上限" group="進階" min="5" max="30" step="1" default="18" unit="%"/>
+  </parameters>
+</SaverManifest>

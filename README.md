@@ -1,0 +1,72 @@
+# 螢幕保護程式套件（Screensaver Atelier）
+
+> GitHub repo：<https://github.com/fung2222/screensaver-suite>　｜　交畀下一位開發者／ChatGPT 嘅接手清單：NEXT-STEPS.md
+
+Windows 11 螢幕保護程式套件。高貴安靜、K11 MUSEA 式墨綠黑＋象牙白＋香檳金控制台；四個主題，各自有自己嘅質感。
+全部用 Windows 內建 .NET Framework 4.x、C# 5、WinForms／System.Drawing（星球大戰用標準 WPF 3D），csc.exe 編譯，無 NuGet、無網絡、唔需要管理員權限。
+
+## 檔案
+| 檔案 | 說明 |
+|---|---|
+| `Launcher.cs` → `螢幕保護程式.exe` | 控制台：左欄主題縮圖＋簡介、中央 16:9 **/p 即時嵌入預覽**、右欄基本／進階參數（slider／下拉）、底部等候分鐘＋立即全螢幕＋套用為預設 saver＋還原本主題預設＋Windows 設定。 |
+| `SuiteSettings.cs` | 共用設定模組：`%LOCALAPPDATA%\ScreensaverSuite\settings.xml`（schemaVersion=1）、自動 clamp、壞檔自動備份為 `settings.xml.bak` 並回復預設。各 saver 共用 source。 |
+| `CoalSoot.cs` → `煤炭屎鬼.scr` | 絨毛多層、6 種可愛表情（好奇／呆滯／得意／滿足／困倦／驚）、眨眼、注視、squash/stretch、落地影、碎屑。慢行／跳行／發呆／震小塊／食桌面／帶走橢圓圖塊；有覆蓋上限；滑鼠一動驚走。 |
+| `Stickman.cs` → `火柴人.scr` | 純線條圓頭無五官；行、跑、跳、塗鴉（星／圓／zigzag／螺旋／亂線）、潑墨、粗黑亂畫；2–4 隻合作抬走畫面（有撕裂邊）；由四邊慢慢入場；骨架／骨盆／肩胯反向／支撐腳；有破壞面積上限。 |
+| `StarWars.cs`＋`StarWars3D.cs`＋`StarWarsScene.cs`＋`StarWarsSim.cs` → `星球大戰.scr` | **真正 3D（WPF Viewport3D／MeshGeometry3D／PerspectiveCamera／Material／Light，經 ElementHost 嵌入 WinForms）**：藍白 vs 紅兩隊，輕型／中型／重型三種原創程序化 3D 機體；AI 追逐、脫離、重新接戰；護盾、爆炸、重生；深空星野、星雲、行星邊光；鏡頭慢漂移；**無畫面震動**。 |
+| `Watercolor.cs` → `幾何水彩.scr` | 幾何 × 水彩 × graffiti 生成藝術：透明疊色、顏料堆邊、顆粒、水痕、不規則邊緣；香檳金／翡翠／孔雀藍／奶油白；4 palette；三層動態；留白安靜；固定 seed 可重現。 |
+| `Launcher.cs` 讀取 `*.saver.xml` | 每個 saver 嘅 manifest（id、名稱、簡介、排序、版本、縮圖、預覽、參數定義 bool/integer/double/enum）。無 manifest 嘅舊 `.scr` 一樣列出及可啟動。 |
+| `<名稱>.saver.xml` | 四個 manifest：`火柴人.saver.xml`、`煤炭屎鬼.saver.xml`、`星球大戰.saver.xml`、`幾何水彩.saver.xml`。 |
+| `*-preview.png`、`*-thumb.png`、`launcher-window.png` | `/shot` 離線預覽、控制台縮圖、控制台實際執行截圖。 |
+| `install.ps1` | 編譯四個 `.scr` 同控制台、**先檢查目標檔案有冇被佔用（有就中止，唔會半新半舊）**、複製 `.scr`／exe／manifest／預覽／縮圖／README 到 `C:\Users\fung2\Screensavers`、更新桌面捷徑。 |
+
+> `StarWars2D.cs.bak` 係之前 2D 版本備份，唔會編譯。
+
+## 建置／安裝
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+```
+實際 csc 指令（install.ps1 入面）：
+- 煤炭屎鬼／火柴人／幾何水彩：`csc /target:winexe /optimize+ /out:<name>.scr /r:System.Windows.Forms.dll /r:System.Drawing.dll <Saver>.cs SuiteSettings.cs`
+- 星球大戰：同上，另加 `/r:<FX>\WPF\PresentationCore.dll PresentationFramework.dll WindowsBase.dll WindowsFormsIntegration.dll` 同 `/r:<FX>\System.Xaml.dll`，sources：`StarWars.cs StarWars3D.cs StarWarsScene.cs StarWarsSim.cs SuiteSettings.cs`
+- 控制台：`csc /target:winexe /optimize+ /out:螢幕保護程式.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xml.dll Launcher.cs SuiteSettings.cs`
+（FX = `C:\Windows\Microsoft.NET\Framework64\v4.0.30319`）
+
+## 命令列（四個 saver 相同）
+- 無參數或 `/s`：全螢幕（虛擬螢幕多螢幕、DPI aware；先截桌面背景再淡入）
+- `/c`：說明 MessageBox
+- `/p [hwnd]`：容器預覽（控制台即時預覽用；唔受控制台滑鼠／鍵盤影響；parent 關閉自動退出）
+- `/shot <png>`：離線 1440×860 預覽 PNG（唔彈全螢幕；失敗回傳非零 exit code）
+- 幾何水彩另有 `/shot <png> [palette] [seed] [background] [time]` 方便出唔同構圖。
+- 星球大戰另有 `/bench w h frames`（只量 scene 更新 CPU 時間）同 `/sim`（開發用）。
+
+> **測試 /shot 提示**：Windows 對 `.scr` 嘅 shell 動詞係 `"%1" /S`，即係用 Explorer／PowerShell 5 `Start-Process`／雙擊去開 `.scr` 會自動加 `/S`（變全螢幕），你傳嘅 `/shot` 會變成第 2 個參數。要測 `/shot`／`/p`，請用 `UseShellExecute=false` 直接 CreateProcess（控制台內部就是咁做），例如：
+> ```powershell
+> $psi = [Diagnostics.ProcessStartInfo]::new()
+> $psi.FileName = 'C:\Users\fung2\Screensavers\幾何水彩.scr'; $psi.UseShellExecute = $false
+> $psi.Arguments = '/shot "C:\temp\wc.png"'; [Diagnostics.Process]::Start($psi).WaitForExit()
+> ```
+
+## 參數（控制台右欄動態建立；存入 settings.xml，按主題獨立）
+**火柴人**：數量 4–24（14）／動作速度 0.4–1.6（1.0x）／色彩飽和 0–100（70%）／線條粗幼 2–10（6）／寫實步態 0–100（80%）／塗鴉強度 0–100（55%）／潑墨量 0–100（40%）／合作搬畫面頻率 0–100（35%）／畫面破壞上限 0–15%（12%，硬上限 15%）
+**煤炭屎鬼**：數量 8–60（26）／可愛度 0–100（75%）／毛絨質感 0–100（80%）／移動速度 0.4–1.4（0.85x）／大小差異 0–100（80%）／食量 0–100（35%）／惡作劇頻率 0–100（40%）／畫面覆蓋上限 5–30%（18%）
+**星球大戰**：戰機數量 6–24（18）／戰鬥節奏 0.4–1.4（0.75x）／開火強度 0–100（45%）／鏡頭漂移 0–100（30%）／星空密度 0–100（35%）／引擎光效 0–100（55%）／爆炸強度 0–100（45%）／星雲濃度 0–100（30%）／景深 0–100（60%）／Bloom 0–100（30%）；震動固定關閉
+**幾何水彩**：整體強度 0–100（45%）／演化速度 0.1–2.0（0.55x）／色彩主題 香檳夜幕・翡翠薄霧・維港藍調・暮色酒紅／背景 墨黑・墨綠黑・暖白／構圖種子（有「換一個構圖」）／幾何密度 4–60（22）／漸變流動 0–100（45%）／水彩擴散 0–100（55%）／顏料顆粒 0–100（35%）／Graffiti 線條 0–100（25%）／噴霧微粒 0–100（18%）／邊緣清晰度 0–100（40%）／漂移幅度 0–100（30%）／層疊上限 2–12（6）／品質 慳電・平衡・高
+
+## 測試結果（2026-12-23 00:30）
+- **編譯**：`install.ps1` csc.exe 編譯 4 個 saver＋launcher 全部 exit 0（淨係 unused field 警告）。
+- **/shot（經 UseShellExecute=false 直接 CreateProcess）**：煤炭屎鬼 1606ms、火柴人 287ms、星球大戰 3607ms、幾何水彩 1226ms，全部 exit 0、1440×860 PNG 寫出；有效路徑已用圖像工具檢視。無效輸出目標（`C:\Windows`）四個全部 exit=1。
+- **全螢幕退出**（實際 /s）：煤炭屎鬼 1005ms、火柴人 1042ms、幾何水彩 1073ms、星球大戰（3D）滑鼠 1186ms、星球大戰鍵盤 1192ms；全部落 0.7–1.3 秒。
+- **控制台**：manifest 列出 4 主題；Win32 選取切換 /p 子程序：火柴人 → 幾何水彩 → 星球大戰 → 煤炭屎鬼，全部嵌入預覽（464×261）；滑鼠喺預覽區移動後子程序仍生存；關閉控制台後 0 個殘留 `.scr`。控制台截圖 `launcher-window.png`（水彩 live）、`launcher-live-print-2.png`（星球大戰 live）。
+- **設定**：`SettingsCheck`：save→load、clamp、missing default、壞檔→`.bak`＋回預設、reset、per-theme 獨立，全部 True。
+- **參數生效**：改 settings.xml 後 /shot：火柴人／煤炭屎鬼／水彩 default vs extreme hash 全部不同。實際試用時設定（水彩 wine／墨黑、strength 18、speed 1.6）經 settings.xml 持久化，重跑 /shot 出到酒紅夜幕圖。
+- **穩定性**：煤炭屎鬼全螢幕 181s 完成（peak RAM 77MB、平均 CPU 8.2%、滑鼠退出 1024ms）。火柴人 82s、幾何水彩 68s、星球大戰 3s 被滑鼠活動中斷（再證 >6px 即退）；後續控制台＋/p 連續 86s（launcher 峰值 69.8MB、水彩預覽峰值 149.3MB）後被關閉。3 分鐘×4 全螢幕未全部完成；10 分鐘穩定性未測（長時間佔用你部機做唔到，亦多次被滑鼠活動中斷）。
+- **/shot 失敗回傳**：四個都 exit 1 且 3.6 秒內返回（唔會 hang）。
+
+## 未完成／限制（誠實）
+- 未做到 4 個主題各 3 分鐘全螢幕＋10 分鐘全螢幕穩定性（衹煤炭屎鬼完成 181s；其餘被使用者滑鼠活動中斷）。做過 86s 控制台＋/p 預覽長跑（見上）。
+- 未直接量度 fps／frame time（星球大戰 `/bench` 只量到 scene CPU 更新 ~0.1ms/step；未量 GPU composited fps）。CPU／RAM 以 Process 計數器量度。
+- 未喺 125%／150% DPI 及多螢幕實機測試（僅保留 DPI aware、VirtualScreen 設計）。
+- 未用 UI 自動化逐個拖 slider／按還原／套用；以 `SettingsCheck`＋`/shot` 驗證設定 pipeline；Win32 層驗證主題切換。實際使用者操作已寫入 settings.xml（水彩值），但按鈕逐粒未自動化驗證。
+- `/c` 說明視窗未逐個 UI 截圖驗證（code 保留 MessageBox）。
+- 星球大戰 3D 已達到真 3D、可運行；30fps 未直接量測；極端低階 GPU 未測。
+- 水彩 quality（慳電／平衡／高）已接線但未逐檔位量 fps。
